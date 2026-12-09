@@ -1,7 +1,6 @@
 # Running the long-range matrix on Kaggle (free CPU)
 
-**Status: prepared, not pushed.** Nothing in this folder has been sent to Kaggle, and the kernels have not been run on Kaggle yet.
-The build-and-run steps were tested on a Linux box (same commands), not on Kaggle's image.
+**Status: run.** The five kernels were pushed (private) by the owner on 2026-12-09 and all finished; results are in [`runs/bigrun_v1/`](../runs/bigrun_v1/RESULTS.md).
 
 ## Plan
 * 7 models x 5 seeds = 35 runs. One Kaggle **script kernel per seed** (`kaggle/seed1` ... `kaggle/seed5`), each running the 7 models for its seed:

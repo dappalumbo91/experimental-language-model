@@ -137,7 +137,7 @@ With one seed:
 - So the gate became somewhat more selective, but at this scale the anchors themselves don't yet lower the loss.
 - Rounding-only reruns move writes per token by up to 0.015, the same size as the v1/v2 gap. Several seeds are needed.
 
-## Long-range tests and the bigger run (set up, not yet run)
+## Long-range tests and the bigger run
 
 The runs above only ask whether anchors help on ordinary short stories, where a 64-token window is nearly enough. The next
 run adds two tests where memory beyond the window matters, and trains and measures all seven models on both.
@@ -156,8 +156,26 @@ run adds two tests where memory beyond the window matters, and trains and measur
   in each layer (direct reach 64 to 127 bytes; three stacked layers can relay information at most about three times that). It has no other memory. The GRU-style model has only its
   recurrent state. The core adds 16 anchor slots per head. All are evaluated the same way, on the same streams.
 * **Matrix**: 7 models (old gate; hybrid K4 / K2 with the new signal; hybrid K4 with the old signal; learned-only new signal; transformer; GRU) x 5 seeds,
-  `runs/run_matrix.sh`; merged by `kaggle/merge_results.py` into mean ± sd tables. Draft Kaggle kernels (one per seed) are in [`kaggle/`](kaggle/README.md); nothing has been pushed to Kaggle.
+  `runs/run_matrix.sh`; merged by `kaggle/merge_results.py` into mean ± sd tables. Kaggle kernels (one per seed) are in [`kaggle/`](kaggle/README.md); the run is reported below.
 * A one-seed, 150k-token **smoke run** only checks the wiring: [`runs/smoke_longrange/RESULTS.md`](runs/smoke_longrange/RESULTS.md). At that size neither model has learned the recall task yet, so it says nothing about which is better.
+
+### Bigger run v1 results (7 models x 5 seeds, Kaggle CPU, 2026-12-09)
+
+Mean ± sd over 5 seeds; full tables, per-distance and per-position results and caveats in [`runs/bigrun_v1/RESULTS.md`](runs/bigrun_v1/RESULTS.md) (raw files in `runs/bigrun_v1/raw/`). No pass/fail rule or setting was chosen.
+
+| model | val bpc | probe bpc | anchor writes / token | recall rate (all distances) |
+|---|---|---|---|---|
+| old gate | 1.699 ± 0.011 | 1.424 ± 0.029 | 1.462 ± 0.041 | 0 |
+| hybrid K4, new signal | 1.696 ± 0.005 | 1.424 ± 0.027 | 0.073 ± 0.006 | 0 |
+| hybrid K2, new signal | 1.696 ± 0.007 | 1.417 ± 0.025 | 0.061 ± 0.003 | 0 |
+| hybrid K4, old signal | 1.699 ± 0.006 | 1.419 ± 0.032 | 0.085 ± 0.009 | 0 |
+| learned only, new signal | 1.693 ± 0.003 | 1.414 ± 0.027 | 0.078 ± 0.012 | 0 |
+| windowed transformer | 1.837 ± 0.011 | 1.672 ± 0.005 | n/a | 0 |
+| GRU-style recurrence | 1.649 ± 0.012 | 1.463 ± 0.026 | n/a | 0 |
+
+* The five core variants differ in val and probe bpc by less than the seed-to-seed sd. The gate variants made 17 to 24 times fewer anchor writes than the old gate.
+* No model recalled any planted fact at any distance (0 correct in every seed), and every model scored worse than random guessing on the answer digits, even at 32 bytes. At 1.5M tokens the recall task was not learned, so this run cannot say whether anchors help with long-range recall.
+* GRU-style recurrence has the lowest val bpc here and the windowed transformer the highest.
 
 ## Quick start
 
@@ -189,7 +207,7 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
 | `src/cuda/` | CUDA kernels for the core's recurrent scans (untested) |
 | `src/tests/` | contract test, unit tests, gradient check, CUDA-vs-CPU check |
 | `plan/` | build plan, interface research, interface spec |
-| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparisons (`gate_v1/`, `gate_v2/`), a wiring smoke run (`smoke_longrange/`), the matrix script (`run_matrix.sh`), and the scripts that produced them |
+| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparisons (`gate_v1/`, `gate_v2/`), the 5-seed Kaggle run (`bigrun_v1/`), a wiring smoke run (`smoke_longrange/`), the matrix script (`run_matrix.sh`), and the scripts that produced them |
 | `scripts/` | dataset download with pinned checksums (`.sh`, `.ps1`, `data_manifest.txt`) |
 | `kaggle/` | draft Kaggle kernels (one per seed) and the results merger |
 | `BUILD.md`, `DEVIATIONS.md` | build instructions; where the code departs from the design notes |
@@ -200,8 +218,7 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
    choosing the final K, M, write cost and novelty threshold (several settings will be carried into the bigger run).
    Gate v2 added delayed out-of-window credit. Open question: at this scale the anchors don't yet lower the
    loss, so longer contexts or data where distant information matters may be needed.
-2. **Bigger runs with several seeds** (set up: 7 models x 5 seeds, recall + long-text evals; see above and `kaggle/`), with comparison rules agreed first
-   (how prediction, retention and compute are combined).
+2. **Bigger runs with several seeds.** Run once at 1.5M tokens (7 models x 5 seeds; see above); the recall task was not learned, so a longer run or other changes are still open. Comparison rules still need to be agreed first (how prediction, retention and compute are combined).
 3. **CUDA build** on an RTX 5070: compile, compare the kernels against the CPU, then wire them into training
    (the backward pass and matrix multiplies are still CPU only).
 4. Feed the nested-belief tracker and learner schemas into the core (open design question).

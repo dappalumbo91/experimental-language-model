@@ -45,13 +45,13 @@ def load_run(path):
                 curve=[(r["tokens_processed"], r["val_bpc"]) for r in rows if r["type"] in ("eval", "final")])
 
 
-def ms(xs):
+def ms(xs, nd=3):
     xs = [x for x in xs if x is not None and not (isinstance(x, float) and math.isnan(x))]
     if not xs:
         return "n/a"
     if len(xs) == 1:
-        return f"{xs[0]:.3f} (n=1)"
-    return f"{statistics.mean(xs):.3f} ± {statistics.stdev(xs):.3f}"
+        return f"{xs[0]:.{nd}f} (n=1)"
+    return f"{statistics.mean(xs):.{nd}f} ± {statistics.stdev(xs):.{nd}f}"
 
 
 def main():
@@ -84,11 +84,11 @@ def main():
     P("\nMean ± sample standard deviation over seeds. Starting-guess settings; no pass/fail rule. See README for what each column means.\n")
     P("## Next-byte loss on held-out text (bits per byte, lower is better)\n")
     P("val = TinyStories-valid held-out stories; probe/control = the learner's probe vs control sets.\n")
-    P("| model | seeds | val bpc | probe bpc | control bpc | params |\n|---|---|---|---|---|---|")
+    P("| model | seeds | val bpc | probe bpc | control bpc | control − probe | params |\n|---|---|---|---|---|---|---|")
     for l in labels:
         R = by[l]
         P(f"| {l} | {len(R)} | {ms([r['final']['val_bpc'] for r in R])} | {ms([r['final']['probe_bpc'] for r in R])} | "
-          f"{ms([r['final']['control_bpc'] for r in R])} | {R[0]['summary']['params']:,} |")
+          f"{ms([r['final']['control_bpc'] for r in R])} | {ms([r['final']['control_bpc'] - r['final']['probe_bpc'] for r in R])} | {R[0]['summary']['params']:,} |")
     dists = sorted({b["distance"] for r in runs if r["recall"] for b in r["recall"]["buckets"]})
     if dists:
         chance = next(r["recall"]["chance_bpc"] for r in runs if r["recall"])
@@ -109,6 +109,14 @@ def main():
                 v = [b["recall"] for r in by[l] if r["recall"] for b in r["recall"]["buckets"] if b["distance"] == d]
                 cells.append(ms(v))
             P(f"| {l} | " + " | ".join(cells) + " |")
+        P("\n### Mean probability given to the correct answer digits (guessing at random = 0.10; higher is better)\n")
+        P("| model | " + " | ".join(str(d) for d in dists) + " |\n|---|" + "---|" * len(dists))
+        for l in labels:
+            cells = []
+            for d in dists:
+                v = [b["mean_correct_p"] for r in by[l] if r["recall"] for b in r["recall"]["buckets"] if b["distance"] == d and "mean_correct_p" in b]
+                cells.append(ms(v))
+            P(f"| {l} | " + " | ".join(cells) + " |")
     edges = sorted({(b["lo"], b["hi"]) for r in runs if r["longbpc"] for b in r["longbpc"]["buckets"]})
     if edges:
         P("\n## Long-context bits per byte by position in a 16k-byte stretch of held-out PG-19 books (lower is better)\n")
@@ -127,8 +135,34 @@ def main():
         f = lambda k: ms([r["summary"].get(k) for r in R]).replace("0.000", "0")
         tot = [r["summary"].get("total_wall_s") for r in R]
         tw = f"{statistics.mean([x for x in tot if x]):.0f}" if any(tot) else "n/a"
-        P(f"| {l} | {statistics.mean(r['summary']['train_tok_per_s'] for r in R):.0f} | "
+        P(f"| {l} | {ms([r['summary']['train_tok_per_s'] for r in R], 0)} | "
           f"{statistics.mean(r['summary']['train_wall_s'] for r in R):.0f} | {tw} | {R[0]['summary']['state_bytes_ctx64k']:,} |")
+    P("\n## Anchor writes and compute (from each run's own summary line)\n")
+    P("Anchor writes per token = how many times the model stored a new anchor, divided by tokens processed (the old gate writes every candidate; 'n/a' = model has no anchors). "
+      "FLOPs are the run's own estimates: forward per token, and total training.\n")
+    P("| model | anchor writes / token | forward MFLOPs / token | training TFLOPs (est.) | train tokens | practice tokens | later-use benefit, nats per write (first-order estimate) |\n|---|---|---|---|---|---|---|")
+    for l in labels:
+        R = by[l]
+        g = lambda k: [r["summary"].get(k) for r in R]
+        aw = g("anchor_writes_per_token")
+        ben = [(r["summary"].get("later_use") or {}).get("benefit_nats_per_write") for r in R]
+        P(f"| {l} | {ms(aw) if any(x is not None for x in aw) else 'n/a'} | {statistics.mean(g('fwd_flops_per_token'))/1e6:.3f} | "
+          f"{statistics.mean(g('train_flops_est'))/1e12:.2f} | {statistics.mean(g('train_tokens')):,.0f} | {statistics.mean(g('practice_tokens')):,.0f} | "
+          f"{ms(ben, 4) if any(x is not None for x in ben) else 'n/a'} |")
+    base = by.get("old gate (core+learner)")
+    if base and len(base) > 1:
+        P("\n## Paired differences against the old gate (same seed number; mean ± sd of the 5 per-seed differences, model minus old gate)\n")
+        P("Negative = lower than the old gate. Compare each mean with its sd: a gap smaller than the sd is within seed-to-seed spread.\n")
+        P("| model | val bpc | probe bpc | control bpc |\n|---|---|---|---|")
+        bs = {r["seed"]: r for r in base}
+        for l in labels:
+            if l == "old gate (core+learner)":
+                continue
+            cells = []
+            for k in ("val_bpc", "probe_bpc", "control_bpc"):
+                d = [r["final"][k] - bs[r["seed"]]["final"][k] for r in by[l] if r["seed"] in bs]
+                cells.append(ms(d) if len(d) > 1 else "n/a")
+            P(f"| {l} | " + " | ".join(cells) + " |")
     P("\n## Context each model can see directly\n")
     for l in labels:
         P(f"* **{l}**: {by[l][0]['summary'].get('context_note', 'n/a')}")

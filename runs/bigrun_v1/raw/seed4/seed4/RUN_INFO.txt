@@ -1,0 +1,5 @@
+seed 4
+ref bigrun-v1
+repo https://github.com/dappalumbo91/experimental-language-model.git
+budget 1500000
+wall_s 6036

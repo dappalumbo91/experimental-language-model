@@ -1,0 +1,31 @@
+[gru] params=659392 train_stories=20926 val_stories=1000
+{"type":"eval","model":"gru","chunk":0,"tokens_processed":0,"train_tokens":0,"practice_tokens":0,"train_wall_s":0,"train_bpc_ema":0,"val_bpc":8.70311,"probe_bpc":8.71612,"control_bpc":8.73148,"eval_tok_per_s":4122.04}
+[gru] chunk 100 used 102400 train_bpc_ema 4.2090 lr 2.00e-03 167.0s
+{"type":"eval","model":"gru","chunk":147,"tokens_processed":150528,"train_tokens":150528,"practice_tokens":0,"train_wall_s":247.417,"train_bpc_ema":3.30923,"val_bpc":2.6399,"probe_bpc":2.49385,"control_bpc":2.53434,"eval_tok_per_s":3508.02}
+[gru] chunk 200 used 204800 train_bpc_ema 2.7791 lr 1.92e-03 330.4s
+{"type":"eval","model":"gru","chunk":293,"tokens_processed":300032,"train_tokens":300032,"practice_tokens":0,"train_wall_s":482.357,"train_bpc_ema":2.57304,"val_bpc":2.28439,"probe_bpc":2.14462,"control_bpc":2.14944,"eval_tok_per_s":4882.48}
+[gru] chunk 300 used 307200 train_bpc_ema 2.5423 lr 1.82e-03 494.7s
+[gru] chunk 400 used 409600 train_bpc_ema 2.2347 lr 1.69e-03 653.2s
+{"type":"eval","model":"gru","chunk":440,"tokens_processed":450560,"train_tokens":450560,"practice_tokens":0,"train_wall_s":715.294,"train_bpc_ema":2.2049,"val_bpc":2.1007,"probe_bpc":1.92283,"control_bpc":1.93185,"eval_tok_per_s":4254.68}
+[gru] chunk 500 used 512000 train_bpc_ema 2.1198 lr 1.53e-03 812.8s
+{"type":"eval","model":"gru","chunk":586,"tokens_processed":600064,"train_tokens":600064,"practice_tokens":0,"train_wall_s":952.144,"train_bpc_ema":1.99801,"val_bpc":1.99272,"probe_bpc":1.80994,"control_bpc":1.82027,"eval_tok_per_s":4062.86}
+[gru] chunk 600 used 614400 train_bpc_ema 1.9714 lr 1.35e-03 974.5s
+[gru] chunk 700 used 716800 train_bpc_ema 1.9475 lr 1.16e-03 1130.5s
+{"type":"eval","model":"gru","chunk":733,"tokens_processed":750592,"train_tokens":750592,"practice_tokens":0,"train_wall_s":1184.03,"train_bpc_ema":1.98044,"val_bpc":1.89018,"probe_bpc":1.6713,"control_bpc":1.70487,"eval_tok_per_s":3869.97}
+{"type":"recall","model":"gru","when":"mid","chunk":733,"tokens_processed":750592,"chance_bpc":3.32193,"n_per_bucket":32,"buckets":[{"distance":32,"mean_distance":32,"bpc":3.91908,"recall":0,"mean_correct_p":0.0748279},{"distance":128,"mean_distance":128,"bpc":4.12423,"recall":0,"mean_correct_p":0.0698595},{"distance":256,"mean_distance":256,"bpc":3.69404,"recall":0,"mean_correct_p":0.0947062},{"distance":1024,"mean_distance":1024,"bpc":3.91038,"recall":0,"mean_correct_p":0.0790782},{"distance":4096,"mean_distance":4096,"bpc":3.91716,"recall":0,"mean_correct_p":0.079674}]}
+{"type":"longbpc","model":"gru","when":"mid","chunk":733,"tokens_processed":750592,"n_streams":12,"stream_len":16384,"buckets":[{"lo":0,"hi":64,"tokens":768,"bpc":3.52229},{"lo":64,"hi":256,"tokens":2304,"bpc":4.44233},{"lo":256,"hi":1024,"tokens":9216,"bpc":3.71608},{"lo":1024,"hi":4096,"tokens":36864,"bpc":3.33372},{"lo":4096,"hi":16384,"tokens":147444,"bpc":3.0476}],"eval_wall_s":107.461}
+[gru] chunk 800 used 819200 train_bpc_ema 1.9665 lr 9.72e-04 1297.5s
+{"type":"eval","model":"gru","chunk":879,"tokens_processed":900096,"train_tokens":900096,"practice_tokens":0,"train_wall_s":1425.28,"train_bpc_ema":1.93674,"val_bpc":1.81435,"probe_bpc":1.63316,"control_bpc":1.65946,"eval_tok_per_s":3479.95}
+[gru] chunk 900 used 921600 train_bpc_ema 1.9164 lr 7.85e-04 1457.2s
+[gru] chunk 1000 used 1024000 train_bpc_ema 1.8889 lr 6.13e-04 1611.5s
+{"type":"eval","model":"gru","chunk":1026,"tokens_processed":1050624,"train_tokens":1050624,"practice_tokens":0,"train_wall_s":1654.52,"train_bpc_ema":1.87642,"val_bpc":1.75066,"probe_bpc":1.5776,"control_bpc":1.58596,"eval_tok_per_s":4135.35}
+[gru] chunk 1100 used 1126400 train_bpc_ema 1.7957 lr 4.63e-04 1779.6s
+{"type":"eval","model":"gru","chunk":1172,"tokens_processed":1200128,"train_tokens":1200128,"practice_tokens":0,"train_wall_s":1895.24,"train_bpc_ema":1.83809,"val_bpc":1.70163,"probe_bpc":1.52181,"control_bpc":1.53823,"eval_tok_per_s":3488.07}
+[gru] chunk 1200 used 1228800 train_bpc_ema 1.8768 lr 3.42e-04 1940.5s
+[gru] chunk 1300 used 1331200 train_bpc_ema 1.8157 lr 2.56e-04 2106.2s
+{"type":"eval","model":"gru","chunk":1319,"tokens_processed":1350656,"train_tokens":1350656,"practice_tokens":0,"train_wall_s":2136.79,"train_bpc_ema":1.78601,"val_bpc":1.66529,"probe_bpc":1.48217,"control_bpc":1.49886,"eval_tok_per_s":4041.13}
+[gru] chunk 1400 used 1433600 train_bpc_ema 1.7573 lr 2.09e-04 2267.9s
+{"type":"final","model":"gru","chunk":1465,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"train_wall_s":2371.71,"train_bpc_ema":1.69305,"val_bpc":1.63884,"probe_bpc":1.45695,"control_bpc":1.46788,"eval_tok_per_s":3942.92}
+{"type":"recall","model":"gru","when":"final","chunk":1465,"tokens_processed":1500160,"chance_bpc":3.32193,"n_per_bucket":32,"buckets":[{"distance":32,"mean_distance":32,"bpc":3.5584,"recall":0,"mean_correct_p":0.0909208},{"distance":128,"mean_distance":128,"bpc":3.61611,"recall":0,"mean_correct_p":0.0873379},{"distance":256,"mean_distance":256,"bpc":3.49108,"recall":0,"mean_correct_p":0.0925604},{"distance":1024,"mean_distance":1024,"bpc":3.66752,"recall":0,"mean_correct_p":0.0823147},{"distance":4096,"mean_distance":4096,"bpc":3.52089,"recall":0,"mean_correct_p":0.093329}]}
+{"type":"longbpc","model":"gru","when":"final","chunk":1465,"tokens_processed":1500160,"n_streams":12,"stream_len":16384,"buckets":[{"lo":0,"hi":64,"tokens":768,"bpc":3.49879},{"lo":64,"hi":256,"tokens":2304,"bpc":4.34679},{"lo":256,"hi":1024,"tokens":9216,"bpc":3.63621},{"lo":1024,"hi":4096,"tokens":36864,"bpc":3.23155},{"lo":4096,"hi":16384,"tokens":147444,"bpc":2.89528}],"eval_wall_s":89.3929}
+{"type":"summary","model":"gru","gate":"old","threads":1,"params":659392,"B":16,"T":64,"budget":1500000,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"practice_batches":0,"train_wall_s":2371.71,"total_wall_s":3284.53,"train_tok_per_s":632.524,"fwd_flops_per_token":1.2567e+06,"train_flops_est":5.65577e+12,"state_bytes_ctx64":1536,"state_bytes_ctx1k":1536,"state_bytes_ctx64k":1536,"mix":"stories=0.7,recall=0.2,books=0.1","mix_tokens_stories":1062353,"mix_tokens_recall":317814,"mix_tokens_books":127007,"seed":3,"context_note":"recurrent state of 1536 bytes per stream, unbounded reach in principle","state_object_bytes_B1":1536,"state_writes_per_token":384}

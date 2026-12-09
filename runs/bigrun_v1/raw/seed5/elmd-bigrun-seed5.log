@@ -1,0 +1,82 @@
+[{"stream_name":"stdout","time":1.551887843,"data":"seed 5, ref bigrun-v1, budget 1500000, cores 4\n"}
+,{"stream_name":"stdout","time":1.562417796,"data":"+ git clone --quiet https://github.com/dappalumbo91/experimental-language-model.git /tmp/elmd_work\n"}
+,{"stream_name":"stdout","time":2.517402767,"data":"+ cd /tmp/elmd_work \u0026\u0026 git checkout --quiet bigrun-v1 \u0026\u0026 git log -1 --format='commit %H %cd'\n"}
+,{"stream_name":"stdout","time":2.537212432,"data":"commit 74ea9af62ce742e9bebd896550772edd5a1d3cbc Wed Dec 9 14:26:18 2026 -0500\n"}
+,{"stream_name":"stdout","time":3.135919794,"data":"+ g++ --version | head -1; cmake --version | head -1\n"}
+,{"stream_name":"stdout","time":3.173143485,"data":"g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\n"}
+,{"stream_name":"stdout","time":3.4015596280000002,"data":"cmake version 3.31.10\n"}
+,{"stream_name":"stdout","time":3.402631533,"data":"+ cd /tmp/elmd_work \u0026\u0026 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \u0026\u0026 cmake --build build -j 4\n"}
+,{"stream_name":"stdout","time":4.300105445,"data":"-- The CXX compiler identification is GNU 13.3.0\n"}
+,{"stream_name":"stdout","time":4.3384274959999996,"data":"-- Detecting CXX compiler ABI info\n"}
+,{"stream_name":"stdout","time":4.491756393,"data":"-- Detecting CXX compiler ABI info - done\n"}
+,{"stream_name":"stdout","time":4.517632593,"data":"-- Check for working CXX compiler: /usr/bin/c++ - skipped\n"}
+,{"stream_name":"stdout","time":4.519231982,"data":"-- Detecting CXX compile features\n"}
+,{"stream_name":"stdout","time":4.522608921,"data":"-- Detecting CXX compile features - done\n"}
+,{"stream_name":"stdout","time":4.825893714,"data":"-- Found OpenMP_CXX: -fopenmp (found version \"4.5\")\n"}
+,{"stream_name":"stdout","time":4.826481224,"data":"-- Found OpenMP: TRUE (found version \"4.5\")\n"}
+,{"stream_name":"stdout","time":4.829306234,"data":"-- Looking for a CUDA compiler\n"}
+,{"stream_name":"stdout","time":4.854525199,"data":"-- Looking for a CUDA compiler - NOTFOUND\n"}
+,{"stream_name":"stdout","time":4.854553637,"data":"-- elmd: CPU-only build (no CUDA compiler found or ELMD_CUDA=OFF)\n"}
+,{"stream_name":"stdout","time":4.8548327140000005,"data":"-- Configuring done (1.2s)\n"}
+,{"stream_name":"stdout","time":4.870834212,"data":"-- Generating done (0.0s)\n"}
+,{"stream_name":"stdout","time":4.871409172,"data":"-- Build files have been written to: /tmp/elmd_work/build\n"}
+,{"stream_name":"stdout","time":8.465173404,"data":"[1/28] Building CXX object CMakeFiles/elmd_lib.dir/src/nn/nn.cpp.o\n"}
+,{"stream_name":"stdout","time":10.052474041,"data":"[2/28] Building CXX object CMakeFiles/elmd_lib.dir/src/models/core_plug.cpp.o\n"}
+,{"stream_name":"stdout","time":12.556757261,"data":"[3/28] Building CXX object CMakeFiles/elmd_lib.dir/src/learner/csr.cpp.o\n"}
+,{"stream_name":"stdout","time":12.76352934,"data":"[4/28] Building CXX object CMakeFiles/elmd_lib.dir/src/models/baselines.cpp.o\n"}
+,{"stream_name":"stdout","time":15.269674821,"data":"[5/28] Building CXX object CMakeFiles/elmd_lib.dir/src/data/recall.cpp.o\n"}
+,{"stream_name":"stdout","time":15.582978066,"data":"[6/28] Building CXX object CMakeFiles/elmd_lib.dir/src/models/core_model.cpp.o\n"}
+,{"stream_name":"stdout","time":16.27355009,"data":"[7/28] Building CXX object CMakeFiles/elmd_lib.dir/src/learner/learner.cpp.o\n"}
+,{"stream_name":"stdout","time":17.981162358,"data":"[8/28] Building CXX object CMakeFiles/elmd_lib.dir/src/train/evals.cpp.o\n"}
+,{"stream_name":"stdout","time":18.347722225,"data":"[9/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/nn/nn.cpp.o\n"}
+,{"stream_name":"stdout","time":19.516101036,"data":"[10/28] Building CXX object CMakeFiles/elmd_lib.dir/src/data/data.cpp.o\n"}
+,{"stream_name":"stdout","time":22.903985377,"data":"[11/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/models/core_plug.cpp.o\n"}
+,{"stream_name":"stdout","time":25.262196588,"data":"[12/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/learner/csr.cpp.o\n"}
+,{"stream_name":"stdout","time":25.584450203,"data":"[13/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/models/baselines.cpp.o\n"}
+,{"stream_name":"stdout","time":25.885083096,"data":"[14/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/models/core_model.cpp.o\n"}
+,{"stream_name":"stdout","time":27.146247828,"data":"[15/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/learner/learner.cpp.o\n"}
+,{"stream_name":"stdout","time":27.183851991,"data":"[16/28] Linking CXX static library libelmd_lib.a\n"}
+,{"stream_name":"stdout","time":27.937296707,"data":"[17/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/data/recall.cpp.o\n"}
+,{"stream_name":"stdout","time":28.694768437,"data":"[18/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/train/evals.cpp.o\n"}
+,{"stream_name":"stdout","time":32.475945887,"data":"[19/28] Building CXX object CMakeFiles/elmd_lib_f64.dir/src/data/data.cpp.o\n"}
+,{"stream_name":"stdout","time":32.556322475,"data":"[20/28] Linking CXX static library libelmd_lib_f64.a\n"}
+,{"stream_name":"stdout","time":32.635869165,"data":"[21/28] Building CXX object CMakeFiles/elmd_gradcheck.dir/src/tests/gradcheck.cpp.o\n"}
+,{"stream_name":"stdout","time":32.843086415,"data":"[22/28] Linking CXX executable elmd_gradcheck\n"}
+,{"stream_name":"stdout","time":33.111816232,"data":"[23/28] Building CXX object CMakeFiles/puppet_contract_test.dir/src/tests/puppet_contract_test.cpp.o\n"}
+,{"stream_name":"stdout","time":33.207279344,"data":"[24/28] Linking CXX executable puppet_contract_test\n"}
+,{"stream_name":"stdout","time":34.244252398,"data":"[25/28] Building CXX object CMakeFiles/elmd_unit_tests.dir/src/tests/unit_tests.cpp.o\n"}
+,{"stream_name":"stdout","time":34.347881342,"data":"[26/28] Building CXX object CMakeFiles/elmd_train.dir/src/train/train_main.cpp.o\n"}
+,{"stream_name":"stdout","time":34.361550348,"data":"[27/28] Linking CXX executable elmd_unit_tests\n"}
+,{"stream_name":"stdout","time":34.458260047,"data":"[28/28] Linking CXX executable elmd_train\n"}
+,{"stream_name":"stdout","time":34.459637498,"data":"+ cd /tmp/elmd_work \u0026\u0026 ./build/elmd_unit_tests | tail -2\n"}
+,{"stream_name":"stdout","time":36.325514455,"data":"OBS mix: requested token share stories 0.60 / recall 0.40; produced 0.73 / 0.27 (76 story docs, 12 recall docs)\n"}
+,{"stream_name":"stdout","time":36.325569544,"data":"all structural checks passed (0 failures)\n"}
+,{"stream_name":"stdout","time":36.32620246,"data":"+ cd /tmp/elmd_work \u0026\u0026 scripts/get_data.sh\n"}
+,{"stream_name":"stdout","time":36.349711951,"data":"download data/TinyStories-valid.txt\n"}
+,{"stream_name":"stdout","time":37.106379651,"data":"download data/pg19/10146.txt\n"}
+,{"stream_name":"stdout","time":38.042299392,"data":"download data/pg19/10321.txt\n"}
+,{"stream_name":"stdout","time":39.036441398,"data":"download data/pg19/10356.txt\n"}
+,{"stream_name":"stdout","time":39.577038604,"data":"download data/pg19/10762.txt\n"}
+,{"stream_name":"stdout","time":40.139436785,"data":"download data/pg19/15562.txt\n"}
+,{"stream_name":"stdout","time":41.052400469,"data":"download data/pg19/22424.txt\n"}
+,{"stream_name":"stdout","time":42.076706326,"data":"download data/pg19/2544.txt\n"}
+,{"stream_name":"stdout","time":42.634357036,"data":"download data/pg19/24553.txt\n"}
+,{"stream_name":"stdout","time":43.479248196,"data":"all files verified\n"}
+,{"stream_name":"stdout","time":43.479380823,"data":"+ cd /tmp/elmd_work \u0026\u0026 BIN=./build/elmd_train runs/run_matrix.sh 5 /tmp/elmd_work/results 4 1500000\n"}
+,{"stream_name":"stdout","time":43.501791036,"data":"start 2026-12-09 19:32:28 UTC; 7 runs, 4 at a time, budget 1500000, mix stories=0.7,recall=0.2,books=0.1\n"}
+,{"stream_name":"stdout","time":3163.277359023,"data":"done hyb_k2_new seed 5 exit 0 wall 3120s 20:24:28 UTC\n"}
+,{"stream_name":"stdout","time":3166.934529984,"data":"done hyb_k4_old seed 5 exit 0 wall 3123s 20:24:31 UTC\n"}
+,{"stream_name":"stdout","time":3169.422774082,"data":"done hyb_k4_new seed 5 exit 0 wall 3126s 20:24:34 UTC\n"}
+,{"stream_name":"stdout","time":3173.963722296,"data":"done old seed 5 exit 0 wall 3130s 20:24:38 UTC\n"}
+,{"stream_name":"stdout","time":5839.764898099,"data":"done gru seed 5 exit 0 wall 2670s 21:09:04 UTC\n"}
+,{"stream_name":"stdout","time":5894.453411265,"data":"done learned_new seed 5 exit 0 wall 2731s 21:09:59 UTC\n"}
+,{"stream_name":"stdout","time":6008.660692025,"data":"done transformer seed 5 exit 0 wall 2842s 21:11:53 UTC\n"}
+,{"stream_name":"stdout","time":6008.670566491,"data":"end 2026-12-09 21:11:53 UTC\n"}
+,{"stream_name":"stdout","time":6008.674794561,"data":"saved ['RUN_INFO.txt', 'core_learner.jsonl', 'core_learner_gate-hybrid_K2_M4_cost0.01_sig1.jsonl', 'core_learner_gate-hybrid_K4_M4_cost0.01.jsonl', 'core_learner_gate-hybrid_K4_M4_cost0.01_sig1.jsonl', 'core_learner_gate-learned_cost0.01_sig1.jsonl', 'gru.jsonl', 'logs', 'transformer.jsonl'] total wall 6007s\n"}
+,{"stream_name":"stderr","time":6012.377045362,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":6012.377094872,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":6012.914267386,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":6012.914314861,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":6016.313796496,"data":"[NbConvertApp] Converting notebook __script__.ipynb to html\n"}
+,{"stream_name":"stderr","time":6018.07441595,"data":"[NbConvertApp] Writing 287771 bytes to __results__.html\n"}
+]
