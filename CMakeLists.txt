@@ -34,7 +34,9 @@ set(ELMD_SOURCES
   src/models/baselines.cpp
   src/learner/learner.cpp
   src/learner/csr.cpp
-  src/data/data.cpp)
+  src/data/data.cpp
+  src/data/recall.cpp
+  src/train/evals.cpp)
 
 function(elmd_lib name real)
   add_library(${name} STATIC ${ELMD_SOURCES})

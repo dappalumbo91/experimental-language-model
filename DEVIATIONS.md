@@ -68,6 +68,18 @@ Damian asked for a stronger training signal for the learned gate before choosing
 2. The analytic sum of dL/dω over out-of-window uses matches a finite difference on a common scale of those uses (relative error about 1e-9).
 3. The surrogate slope g that joins the two is a deliberate approximation, and finite differences cannot check it.
 
+## Long-range recall test, real long text and the mixed training data (D25 to D31; all numbers are starting guesses)
+| # | What | Choice and reason |
+|---|---|---|
+| D25 | Recall task | A key-value cloze in the style of MQAR (Arora et al. 2023, arXiv:2312.04927) with the controlled-distance retrieval idea of passkey / needle retrieval (Mohtashami and Jaggi 2023, arXiv:2305.16300): `key=1234 ` facts, filler text, then ` key=` and the model must produce the 4 digits. Not a re-implementation of either benchmark; the sizes (2 facts, 4-letter keys, 4-digit values) are small and chosen so a byte-level model has a fair chance. |
+| D26 | Distances | Nominal 32 / 128 / 256 / 1,024 / 4,096 bytes between the stored value and the question (starting guesses). 32 is inside the 64-token window. The actual distance can be up to 10 x n_facts bytes larger than nominal (a later fact sits between); it is logged as `mean_distance`. |
+| D27 | Filler | Text from the TinyStories training split with all digits and control characters removed, so the only digits are the facts and the answer. A built-in sentence pool is used when no text is given (unit tests). |
+| D28 | "Recall" metric | A recall counts only if every answer digit got probability above 1/2 (this implies it was the arg-max). Conservative. Loss on the answer bytes (bits per byte, chance 3.32 for 10 digits) is reported next to it and is the finer measure. Only the answer bytes are scored. |
+| D29 | PG-19 slice | 8 books from the PG-19 test split (public-domain Project Gutenberg texts, Rae et al. 2019, arXiv:1911.05507), 2.4 MB, pinned by size and SHA-256 in `scripts/data_manifest.txt`. Five are a training source, three (22424, 2544, 24553) are held out for the long-context eval. Split is by book, never inside a book. Book ids were chosen as the first available, not tuned. |
+| D30 | Long-context eval | The held-out books are cut into 12 streams of 16,384 bytes. Each stream starts with an empty state; loss is reported by byte position bucket (0-64, 64-256, 256-1024, 1024-4096, 4096-16384). A model that uses long context should do relatively better in later buckets, but text also gets easier as it goes (names repeat), so compare models, not buckets. |
+| D31 | Mixed training | `--mix stories=0.7,recall=0.2,books=0.1` are shares of processed tokens (starting guess). The story part keeps the old batching, so a stories-only mix reproduces the old streams byte for byte (unit-tested). With the mix on, TinyStories val bpc is no longer comparable to runs before this change, because the model sees fewer story tokens. |
+| D32 | Fair comparison | The windowed transformer sees its own 64-token chunk plus the previous 64 tokens of keys and values per layer (direct reach 64 to 127 bytes; three stacked layers can pass information at most about three times as far). It has no memory beyond that, and it is evaluated exactly as the core is: same streams, same chunking. The GRU-style model has only its recurrent state. Both are printed in `context_note` of every run summary. |
+
 ## Interface (`src/include/elmd/interface.hpp`, now 0.3)
 * `CoreConfig.reserved0` was renamed to `batch_streams`, so a chunk can carry B parallel streams (`n_tokens = B × T`).
 * `ILearner::observe_chunk(const TokenChunk&)` was added with a do-nothing default; `drive_chunk` calls it before `observe_report`. The learner needs the tokens themselves to compute belief shift.

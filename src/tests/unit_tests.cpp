@@ -9,7 +9,11 @@
 
 #include "elmd/core_model.hpp"
 #include "elmd/core_plug.hpp"
+#include "elmd/baselines.hpp"
 #include "elmd/csr.hpp"
+#include "elmd/data.hpp"
+#include "elmd/evals.hpp"
+#include "elmd/recall.hpp"
 #include "elmd/learner.hpp"
 #include "elmd/tom.hpp"
 
@@ -368,6 +372,106 @@ static void test_gate_v2() {
               n1, m1, a1);
 }
 
+// ---- long-range recall generator, evals, mixed data ----
+static void test_recall_and_mix() {
+  RecallConfig rc;
+  const std::string no_pool;
+  // determinism: same seed -> identical episode; different seed -> different
+  const RecallEpisode a1 = make_recall_episode(rc, no_pool, 256, 5), a2 = make_recall_episode(rc, no_pool, 256, 5),
+                      a3 = make_recall_episode(rc, no_pool, 256, 6);
+  CHECK(a1.bytes == a2.bytes && a1.answer == a2.answer && a1.queried == a2.queried);
+  CHECK(a1.bytes != a3.bytes);
+  // structure + answer-token masking
+  int bad_structure = 0, bad_mask = 0, bad_digits = 0, bad_dist = 0;
+  long long dist_sum = 0;
+  for (int d : rc.distances)
+    for (std::uint64_t sd = 0; sd < 20; ++sd) {
+      const RecallEpisode e = make_recall_episode(rc, no_pool, d, sd);
+      int n_ans = 0, n_digits = 0;
+      for (std::size_t i = 0; i < e.bytes.size(); ++i) {
+        n_ans += e.answer[i];
+        n_digits += (e.bytes[i] >= '0' && e.bytes[i] <= '9') ? 1 : 0;
+      }
+      if (n_ans != rc.digits || e.answer_start + rc.digits != int(e.bytes.size())) ++bad_structure;
+      if (n_digits != (rc.n_facts + 1) * rc.digits) ++bad_digits;  // digits only in fact values and the answer
+      std::vector<int> tok, tgt;
+      recall_lm_view(e, &tok, &tgt);
+      int valid = 0;
+      for (std::size_t i = 0; i < tgt.size(); ++i)
+        if (tgt[i] >= 0) {
+          ++valid;
+          if (!e.answer[i + 1] || tgt[i] != e.bytes[i + 1]) ++bad_mask;
+        }
+      if (valid != rc.digits || tgt.back() != -1) ++bad_mask;
+      if (e.distance_actual < d || e.distance_actual > d + 10 * rc.n_facts) ++bad_dist;
+      dist_sum += e.distance_actual;
+      // the queried value really appears earlier, right after its key
+      std::string key, val;
+      for (int i = e.answer_start - 1 - rc.key_len; i < e.answer_start - 1; ++i) key.push_back(char(e.bytes[i]));
+      for (int i = 0; i < rc.digits; ++i) val.push_back(char(e.bytes[e.answer_start + i]));
+      std::string text;
+      for (int x : e.bytes) text.push_back(char(x));
+      if (text.find(key + "=" + val + " ") == std::string::npos) ++bad_structure;
+    }
+  CHECK(bad_structure == 0);
+  CHECK(bad_mask == 0);
+  CHECK(bad_digits == 0);
+  CHECK(bad_dist == 0);
+  // evals on a tiny untrained model: structure only (values are observations)
+  GruHyper gh;
+  gh.D = 16; gh.L = 1; gh.F = 24;
+  GruModel gm(gh, 3);
+  RecallConfig small = rc;
+  small.distances = {32, 200};
+  const RecallEval r1 = eval_recall(gm, small, no_pool, 6, 64, 11), r2 = eval_recall(gm, small, no_pool, 6, 64, 11);
+  CHECK(r1.buckets.size() == 2 && r1.buckets[0].n == 6);
+  CHECK(r1.buckets[0].bpc == r2.buckets[0].bpc && r1.buckets[1].bpc == r2.buckets[1].bpc);  // deterministic
+  CHECK(std::isfinite(r1.buckets[0].bpc) && r1.buckets[0].bpc > 0);
+  std::vector<std::vector<int>> streams(3, std::vector<int>(300));
+  for (auto& st : streams)
+    for (std::size_t i = 0; i < st.size(); ++i) st[i] = 'a' + int(i * 7 % 26);
+  const auto pb = eval_long_bpc(gm, streams, 64, {0, 64, 256, 4096});
+  long long tot = 0;
+  for (auto& b : pb) tot += b.tokens;
+  CHECK(pb.size() == 3 && tot == 3 * 299);  // every predicted position counted exactly once
+  std::printf("OBS recall generator: example episode: \"%.70s...\" | answer=%d%d%d%d distance=%d | untrained GRU bpc on answer bytes %.2f (chance %.2f), long-bpc buckets %zu\n",
+              [&] { static std::string t; t.clear(); for (int x : a1.bytes) t.push_back(char(x)); return t.c_str(); }(),
+              a1.bytes[a1.answer_start] - '0', a1.bytes[a1.answer_start + 1] - '0', a1.bytes[a1.answer_start + 2] - '0',
+              a1.bytes[a1.answer_start + 3] - '0', a1.distance_actual, r1.buckets[0].bpc, r1.chance_bpc, pb.size());
+  // mixed streams
+  std::vector<std::string> stories;
+  for (int i = 0; i < 40; ++i) stories.push_back("story number " + std::to_string(i) + " is about a small fox and a river.");
+  Books none;
+  MixConfig only;
+  StoryStreams ss(stories, 2);
+  MixedStreams ms0(stories, none, rc, no_pool, only, 2, 9);
+  std::vector<int> t1, g1, t2, g2;
+  bool same = true;
+  for (int c = 0; c < 6; ++c) {
+    ss.next(16, t1, g1);
+    ms0.next(16, t2, g2);
+    same = same && t1 == t2 && g1 == g2;
+  }
+  CHECK(same);  // stories-only mix == the old StoryStreams, byte for byte
+  MixConfig mx;
+  mx.share_stories = 0.6; mx.share_recall = 0.4;
+  RecallConfig r64 = rc;
+  r64.distances = {32, 128};
+  MixedStreams ma(stories, none, r64, no_pool, mx, 2, 9), mb(stories, none, r64, no_pool, mx, 2, 9);
+  bool det = true;
+  for (int c = 0; c < 40; ++c) {
+    ma.next(64, t1, g1);
+    mb.next(64, t2, g2);
+    det = det && t1 == t2 && g1 == g2;
+  }
+  CHECK(det);
+  CHECK(ma.docs_recall() > 0 && ma.docs_stories() > 0 && ma.docs_books() == 0);
+  const double tot_t = double(ma.tokens_stories() + ma.tokens_recall());
+  std::printf("OBS mix: requested token share stories 0.60 / recall 0.40; produced %.2f / %.2f (%lld story docs, %lld recall docs)\n",
+              double(ma.tokens_stories()) / tot_t, double(ma.tokens_recall()) / tot_t, ma.docs_stories(), ma.docs_recall());
+  CHECK(load_books("/nonexistent-dir-for-test", {}).train.empty());
+}
+
 int main() {
   test_csr();
   test_sally_anne();
@@ -377,6 +481,7 @@ int main() {
   test_core_state_constant();
   test_gate_v1();
   test_gate_v2();
+  test_recall_and_mix();
   std::printf(g_fail ? "%d structural check(s) FAILED\n" : "all structural checks passed (%d failures)\n", g_fail);
   return g_fail ? 1 : 0;
 }

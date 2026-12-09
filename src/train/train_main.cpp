@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -23,6 +24,7 @@
 #include "elmd/core_model.hpp"
 #include "elmd/core_plug.hpp"
 #include "elmd/data.hpp"
+#include "elmd/evals.hpp"
 #include "elmd/learner.hpp"
 
 using namespace elmd;
@@ -41,6 +43,11 @@ struct Args {
   std::string gate = "old";
   int K = 4, M = 4;
   double write_cost = 0.01, novelty = 0.9;
+  // long-range data and evals (gate v3 / big run). Defaults keep the old behaviour: stories only, no extra evals.
+  std::string mix = "stories=1";              // token shares, e.g. stories=0.7,recall=0.2,books=0.1 (starting guess)
+  std::string books_dir = "data/pg19", book_eval_ids = "22424,2544,24553";
+  std::string recall_dists = "32,128,256,1024,4096";
+  int recall_n = 32, long_len = 16384, ext_evals = 0;  // ext_evals: 0 none, 1 final only, 2 midpoint + final
   int signal = 0, horizon = 16;  // gate v2: learned-gate training signal (0 = in-chunk STE, 1 = delayed credit)
 };
 
@@ -90,7 +97,19 @@ static double eval_openings(LMModel& m, const std::vector<std::string>& stories,
   return loss / double(n) / std::log(2.0);
 }
 
+static std::vector<std::string> split_csv(const std::string& s) {
+  std::vector<std::string> out;
+  std::string cur;
+  for (char ch : s) {
+    if (ch == ',') { out.push_back(cur); cur.clear(); }
+    else cur.push_back(ch);
+  }
+  if (!cur.empty()) out.push_back(cur);
+  return out;
+}
+
 int main(int argc, char** argv) {
+  const auto t_proc = clk::now();
   Args a;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
@@ -113,6 +132,13 @@ int main(int argc, char** argv) {
     else if (k == "--M") a.M = std::stoi(v);
     else if (k == "--write_cost") a.write_cost = std::stod(v);
     else if (k == "--novelty") a.novelty = std::stod(v);
+    else if (k == "--mix") a.mix = v;
+    else if (k == "--books_dir") a.books_dir = v;
+    else if (k == "--book_eval_ids") a.book_eval_ids = v;
+    else if (k == "--recall_dists") a.recall_dists = v;
+    else if (k == "--recall_n") a.recall_n = std::stoi(v);
+    else if (k == "--long_len") a.long_len = std::stoi(v);
+    else if (k == "--ext_evals") a.ext_evals = std::stoi(v);
     else if (k == "--signal") a.signal = std::stoi(v);
     else if (k == "--horizon") a.horizon = std::stoi(v);
     else { std::fprintf(stderr, "unknown arg %s\n", k.c_str()); return 2; }
@@ -126,6 +152,32 @@ int main(int argc, char** argv) {
   const auto val_final = make_eval_streams(c.val, 16);
   std::vector<std::string> probe(c.train.begin(), c.train.begin() + 2 * a.B);  // first 2 stories of each stream
   const int probe_len = 256;
+
+  // ---- long-range data: mix, books, recall ----
+  MixConfig mixc;
+  mixc.share_stories = 0;
+  for (auto& kv : split_csv(a.mix)) {
+    const auto eq = kv.find('=');
+    if (eq == std::string::npos) { std::fprintf(stderr, "bad --mix entry %s\n", kv.c_str()); return 2; }
+    const std::string name = kv.substr(0, eq);
+    const double w = std::stod(kv.substr(eq + 1));
+    if (name == "stories") mixc.share_stories = w;
+    else if (name == "recall") mixc.share_recall = w;
+    else if (name == "books") mixc.share_books = w;
+    else { std::fprintf(stderr, "unknown mix source %s\n", name.c_str()); return 2; }
+  }
+  RecallConfig rcfg;
+  rcfg.distances.clear();
+  for (auto& d : split_csv(a.recall_dists)) rcfg.distances.push_back(std::stoi(d));
+  Books books = load_books(a.books_dir, split_csv(a.book_eval_ids));
+  if ((mixc.share_books > 0 || a.ext_evals > 0) && books.train.empty())
+    std::fprintf(stderr, "warning: no books in %s (run scripts/get_data.sh); book source / book eval skipped\n",
+                 a.books_dir.c_str());
+  std::string pool_train, pool_eval;
+  for (std::size_t i = 0; i < std::min<std::size_t>(300, c.train.size()); ++i) pool_train += c.train[i] + " ";
+  for (auto& st : c.control) pool_eval += st + " ";
+  const auto long_streams = book_eval_streams(books, a.long_len, 4);
+  const std::vector<int> pos_edges = {0, 64, 256, 1024, 4096, 16384};
 
   const bool is_core = a.model == "core" || a.model == "core_learner";
   const PlugMode mode = a.model == "core_learner" ? PlugMode::ClosedLoop : PlugMode::Off;
@@ -196,7 +248,13 @@ int main(int argc, char** argv) {
     learner->set_mode(mode);
   }
   auto train_state = model->new_state(a.B);
-  StoryStreams streams(c.train, a.B);
+  StoryStreams story_streams(c.train, a.B);
+  MixedStreams mixed_streams(c.train, books, rcfg, pool_train, mixc, a.B, a.seed);
+  const bool use_mix = !mixc.stories_only();
+  auto next_batch = [&](std::vector<int>& t, std::vector<int>& g) {
+    if (use_mix) mixed_streams.next(a.T, t, g);
+    else story_streams.next(a.T, t, g);
+  };
   std::vector<int> tok, tgt;
   std::vector<std::int32_t> tok32, tgt32;
   std::vector<float> per(std::size_t(a.B) * a.T);
@@ -232,11 +290,48 @@ int main(int argc, char** argv) {
     js.flush();
     std::fprintf(stderr, "%s\n", o.str().c_str());
   };
+  bool mid_done = false;
+  auto do_ext = [&](const char* when) {
+    if (core) { /* evaluation uses neutral knobs */ }
+    CoreRuntimeKnobs saved;
+    if (core) { saved = core->knobs; core->knobs = CoreRuntimeKnobs(); }
+    const auto t0e = clk::now();
+    const RecallEval re = eval_recall(*model, rcfg, pool_eval, a.recall_n, a.T, 424242);
+    std::ostringstream o;
+    o.precision(6);
+    o << "{\"type\":\"recall\",\"model\":\"" << tag << "\",\"when\":\"" << when << "\",\"chunk\":" << chunk
+      << ",\"tokens_processed\":" << used << ",\"chance_bpc\":" << re.chance_bpc << ",\"n_per_bucket\":" << a.recall_n
+      << ",\"buckets\":[";
+    for (std::size_t i = 0; i < re.buckets.size(); ++i) {
+      const RecallBucket& b = re.buckets[i];
+      o << (i ? "," : "") << "{\"distance\":" << b.distance << ",\"mean_distance\":" << b.mean_distance
+        << ",\"bpc\":" << b.bpc << ",\"recall\":" << b.recall << ",\"mean_correct_p\":" << b.mean_digit_p << "}";
+    }
+    o << "]}";
+    js << o.str() << "\n";
+    std::fprintf(stderr, "%s\n", o.str().c_str());
+    if (!long_streams.empty()) {
+      const auto pb = eval_long_bpc(*model, long_streams, a.T, pos_edges);
+      std::ostringstream q;
+      q.precision(6);
+      q << "{\"type\":\"longbpc\",\"model\":\"" << tag << "\",\"when\":\"" << when << "\",\"chunk\":" << chunk
+        << ",\"tokens_processed\":" << used << ",\"n_streams\":" << long_streams.size() << ",\"stream_len\":" << a.long_len
+        << ",\"buckets\":[";
+      for (std::size_t i = 0; i < pb.size(); ++i)
+        q << (i ? "," : "") << "{\"lo\":" << pb[i].lo << ",\"hi\":" << pb[i].hi << ",\"tokens\":" << pb[i].tokens
+          << ",\"bpc\":" << pb[i].bpc << "}";
+      q << "],\"eval_wall_s\":" << secs(t0e) << "}";
+      js << q.str() << "\n";
+      std::fprintf(stderr, "%s\n", q.str().c_str());
+    }
+    js.flush();
+    if (core) core->knobs = saved;
+  };
   do_eval(false);
   ++next_eval;
   std::ostringstream gate_log;
   while (used < a.budget) {
-    streams.next(a.T, tok, tgt);
+    next_batch(tok, tgt);
     const double lr = lr_at(used, chunk);
     const auto t0 = clk::now();
     double nll = 0;
@@ -297,8 +392,13 @@ int main(int argc, char** argv) {
       do_eval(false);
       ++next_eval;
     }
+    if (a.ext_evals >= 2 && !mid_done && used >= a.budget / 2) {
+      do_ext("mid");
+      mid_done = true;
+    }
   }
   do_eval(true);
+  if (a.ext_evals >= 1) do_ext("final");
   (void)est_chunks;
   // summary
   std::ostringstream o;
@@ -308,11 +408,18 @@ int main(int argc, char** argv) {
   o << "{\"type\":\"summary\",\"model\":\"" << tag << "\",\"gate\":\"" << a.gate << "\",\"threads\":" << a.threads << ",\"params\":" << nparams << ",\"B\":" << a.B
     << ",\"T\":" << a.T << ",\"budget\":" << a.budget << ",\"tokens_processed\":" << used
     << ",\"train_tokens\":" << train_tokens << ",\"practice_tokens\":" << practice_tokens
-    << ",\"practice_batches\":" << practice_batches << ",\"train_wall_s\":" << train_s
+    << ",\"practice_batches\":" << practice_batches << ",\"train_wall_s\":" << train_s << ",\"total_wall_s\":" << secs(t_proc)
     << ",\"train_tok_per_s\":" << double(used) / train_s << ",\"fwd_flops_per_token\":" << fwd
     << ",\"train_flops_est\":" << 3.0 * fwd * double(used) << ",\"state_bytes_ctx64\":" << model->state_bytes_at(64)
     << ",\"state_bytes_ctx1k\":" << model->state_bytes_at(1024) << ",\"state_bytes_ctx64k\":" << model->state_bytes_at(65536)
-    << ",\"state_object_bytes_B1\":" << st1->bytes() << ",\"state_writes_per_token\":" << model->state_writes_per_token();
+    << ",\"mix\":\"" << a.mix << "\",\"mix_tokens_stories\":" << (use_mix ? mixed_streams.tokens_stories() : train_tokens)
+    << ",\"mix_tokens_recall\":" << (use_mix ? mixed_streams.tokens_recall() : 0LL) << ",\"mix_tokens_books\":"
+    << (use_mix ? mixed_streams.tokens_books() : 0LL) << ",\"seed\":" << a.seed << ",\"context_note\":\""
+    << (a.model == "transformer"
+            ? "windowed: each token sees its own 64-token chunk plus the previous 64 tokens K/V per layer (direct reach 64-127 bytes; 3 stacked layers pass information on at most about 3x that); not full attention"
+            : (a.model == "gru" ? "recurrent state of 1536 bytes per stream, unbounded reach in principle"
+                                : "bounded: 64-token window + 16 anchor slots per head + recurrent oscillator/latch state, 169,632 bytes per stream"))
+    << "\",\"state_object_bytes_B1\":" << st1->bytes() << ",\"state_writes_per_token\":" << model->state_writes_per_token();
   if (a.model == "transformer")
     o << ",\"full_attention_kv_bytes_ctx64k\":" << static_cast<TransformerModel&>(*model).full_attention_kv_bytes_at(65536);
   if (is_core) {

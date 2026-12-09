@@ -137,6 +137,28 @@ With one seed:
 - So the gate became somewhat more selective, but at this scale the anchors themselves don't yet lower the loss.
 - Rounding-only reruns move writes per token by up to 0.015, the same size as the v1/v2 gap. Several seeds are needed.
 
+## Long-range tests and the bigger run (set up, not yet run)
+
+The runs above only ask whether anchors help on ordinary short stories, where a 64-token window is nearly enough. The next
+run adds two tests where memory beyond the window matters, and trains and measures all seven models on both.
+
+* **Generated recall test** (`src/data/recall.cpp`, deterministic from a seed). It plants key-value facts (`xzyd=1693 `), adds
+  distractor text, then asks (` xzyd=`) after a controlled distance: 32 bytes (inside the 64-token window), 128, 256, 1,024 or 4,096
+  (starting guesses). Only the four answer digits are scored. It reports, per distance, bits per byte on the answer (guessing digits at
+  random is 3.32) and a recall rate (every digit given probability above 1/2). Task design follows the key-value recall idea of
+  MQAR / Zoology (Arora et al. 2023, arXiv:2312.04927) and the controlled-distance retrieval of passkey retrieval (Mohtashami and Jaggi 2023, arXiv:2305.16300).
+  It is a small adaptation, not a reproduction of either benchmark.
+* **Real long text**: 8 public-domain books from the PG-19 test split (Rae et al. 2019, arXiv:1911.05507; 2.4 MB, pinned by SHA-256 in
+  `scripts/data_manifest.txt`). Five are a training source, three are held out. The held-out books are scored as 16k-byte streams, with loss reported by position
+  (0-64, 64-256, 256-1,024, 1,024-4,096, 4,096-16,384).
+* **Training mix**: `--mix stories=0.7,recall=0.2,books=0.1` (shares of processed tokens, starting guess). Every model sees the same mix.
+* **What each model can see (stated in every run summary).** The windowed transformer sees its own 64-token chunk plus the previous 64 tokens of keys and values
+  in each layer (direct reach 64 to 127 bytes; three stacked layers can relay information at most about three times that). It has no other memory. The GRU-style model has only its
+  recurrent state. The core adds 16 anchor slots per head. All are evaluated the same way, on the same streams.
+* **Matrix**: 7 models (old gate; hybrid K4 / K2 with the new signal; hybrid K4 with the old signal; learned-only new signal; transformer; GRU) x 5 seeds,
+  `runs/run_matrix.sh`; merged by `kaggle/merge_results.py` into mean ± sd tables. Draft Kaggle kernels (one per seed) are in [`kaggle/`](kaggle/README.md); nothing has been pushed to Kaggle.
+* A one-seed, 150k-token **smoke run** only checks the wiring: [`runs/smoke_longrange/RESULTS.md`](runs/smoke_longrange/RESULTS.md). At that size neither model has learned the recall task yet, so it says nothing about which is better.
+
 ## Quick start
 
 Linux, CPU (this is what has been built and run):
@@ -147,7 +169,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure          # contract test, unit tests, gradient check (no dataset needed)
 
-scripts/get_data.sh                                  # downloads TinyStories-valid.txt (19.4 MB) into data/
+scripts/get_data.sh                                  # TinyStories-valid.txt (19.4 MB) + 8 PG-19 books (2.4 MB), checksum-verified
 ./build/elmd_train --model core --budget 1500000 --out runs/local     # also: core_learner, transformer, gru
 runs/run_all.sh ./build/elmd_train                   # all four, as in the results above
 ```
@@ -163,12 +185,13 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
 | `src/include/elmd/` | headers: the plug (`interface.hpp`), models, learner, math, data |
 | `src/nn/`, `src/models/` | matrix/optimizer code; the core, its plug, and the two baselines (manual forward/backward) |
 | `src/learner/` | surprise gate, scheduler, schemas, CSR export |
-| `src/data/`, `src/train/` | byte tokenizer and story streams; the `elmd_train` program |
+| `src/data/`, `src/train/` | byte tokenizer, story / book streams, the recall generator, mixed data; the `elmd_train` program and its evals |
 | `src/cuda/` | CUDA kernels for the core's recurrent scans (untested) |
 | `src/tests/` | contract test, unit tests, gradient check, CUDA-vs-CPU check |
 | `plan/` | build plan, interface research, interface spec |
-| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparisons (`gate_v1/`, `gate_v2/`), and the scripts that produced them |
-| `scripts/` | dataset download (`.sh`, `.ps1`) |
+| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparisons (`gate_v1/`, `gate_v2/`), a wiring smoke run (`smoke_longrange/`), the matrix script (`run_matrix.sh`), and the scripts that produced them |
+| `scripts/` | dataset download with pinned checksums (`.sh`, `.ps1`, `data_manifest.txt`) |
+| `kaggle/` | draft Kaggle kernels (one per seed) and the results merger |
 | `BUILD.md`, `DEVIATIONS.md` | build instructions; where the code departs from the design notes |
 
 ## Roadmap
@@ -177,8 +200,8 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
    choosing the final K, M, write cost and novelty threshold (several settings will be carried into the bigger run).
    Gate v2 added delayed out-of-window credit. Open question: at this scale the anchors don't yet lower the
    loss, so longer contexts or data where distant information matters may be needed.
-2. **Bigger runs with several seeds**, with comparison rules agreed first (how prediction, retention and compute
-   are combined). Possibly on Kaggle.
+2. **Bigger runs with several seeds** (set up: 7 models x 5 seeds, recall + long-text evals; see above and `kaggle/`), with comparison rules agreed first
+   (how prediction, retention and compute are combined).
 3. **CUDA build** on an RTX 5070: compile, compare the kernels against the CPU, then wire them into training
    (the backward pass and matrix multiplies are still CPU only).
 4. Feed the nested-belief tracker and learner schemas into the core (open design question).
@@ -197,6 +220,10 @@ Methods used or adapted (each checked against its source):
   initialisation and input scaling.
 * L. Feng et al., "Were RNNs all we needed?" (minGRU), arXiv:2410.01201. Gated-recurrence baseline.
 * O. Press, N. Smith, M. Lewis, "Train short, test long" (ALiBi), arXiv:2108.12409.
+* S. Arora et al., "Zoology: Measuring and improving recall in efficient language models" (MQAR), arXiv:2312.04927. Recall task design.
+* A. Mohtashami and M. Jaggi, "Landmark Attention" (passkey retrieval), arXiv:2305.16300. Controlled-distance retrieval design.
+* J. W. Rae et al., "Compressive Transformers for long-range sequence modelling" (PG-19), arXiv:1911.05507. Long-text data
+  (books from the test split, via the DeepMind Gutenberg bucket named in the dataset card <https://huggingface.co/datasets/deepmind/pg19>).
 * Z. Dai et al., "Transformer-XL", arXiv:1901.02860. Segment memory in the transformer baseline.
 * Y. Bengio, N. Léonard, A. Courville, "Estimating or propagating gradients through stochastic neurons for
   conditional computation", arXiv:1308.3432. Straight-through estimator used by the learned anchor gate.

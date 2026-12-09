@@ -1,7 +1,7 @@
 # BUILD.md: building and running elmd
 
 Layout: `src/include/elmd/*.hpp` (headers), `src/nn` (math), `src/models` (core, plug, baselines), `src/learner`,
-`src/data`, `src/train`, `src/tests`, `src/cuda` (optional). Data: `data/TinyStories-valid.txt` (19.4 MB, the only download).
+`src/data`, `src/train`, `src/tests`, `src/cuda` (optional). Data (`scripts/get_data.sh`, checksum-verified against `scripts/data_manifest.txt`): `data/TinyStories-valid.txt` (19.4 MB) and 8 public-domain PG-19 books in `data/pg19/` (2.4 MB). The unit tests need no data.
 
 ## Linux, CPU (what was actually built and run, on the box, 2026-12-09)
 Requires g++ 11+ (used: g++ 14.2.0), CMake 3.20+, OpenMP (optional).
@@ -62,3 +62,13 @@ surrogate is deliberately not the true derivative.
 * **state size vs context**: bytes of per-stream inference state at 64 / 1k / 64k tokens of context (the dense
   transformer's bounded 64-token memory is reported, and so is what a full KV cache would need).
 * **memory writes**: anchor writes per 1k tokens (core), state values written per token (all models).
+
+## Long-range evals and mixed data
+```
+scripts/get_data.sh            # TinyStories + the 8 PG-19 books, sizes and SHA-256 verified (use --no-books to skip the books)
+build/elmd_train --model core_learner --gate hybrid --K 4 --M 4 --write_cost 0.01 --signal 1 \
+    --mix stories=0.7,recall=0.2,books=0.1 --ext_evals 2 --budget 150000 --out runs/mytry
+```
+* `--mix` shares of processed tokens (default: stories only, as before). `--books_dir`, `--book_eval_ids 22424,2544,24553` (held out), `--recall_dists 32,128,256,1024,4096`, `--recall_n 32` episodes per distance, `--long_len 16384`.
+* `--ext_evals 0|1|2`: 0 none, 1 final only, 2 mid-run and final. They write `{"type":"recall"}` and `{"type":"longbpc"}` lines to the run's jsonl.
+* Full matrix: `runs/run_matrix.sh 1,2,3 runs/bigrun 4` (seeds, output folder, runs at once). Merge: `python kaggle/merge_results.py runs/bigrun --out merged`. Kaggle version: [`kaggle/README.md`](kaggle/README.md).

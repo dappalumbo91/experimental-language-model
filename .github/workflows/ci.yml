@@ -17,6 +17,12 @@ jobs:
         run: cmake --build build -j 4
       - name: Test (contract, unit, gradient check; no dataset needed)
         run: ctest --test-dir build --output-on-failure
+      - name: Check helper scripts (syntax, data manifest, kernel files)
+        run: |
+          bash -n scripts/get_data.sh runs/run_matrix.sh
+          python3 -m py_compile kaggle/make_kernels.py kaggle/merge_results.py kaggle/run_kernel.template.py
+          python3 kaggle/make_kernels.py --user ci --seeds 1 && python3 -m json.tool kaggle/seed1/kernel-metadata.json > /dev/null
+          test "$(grep -vc '^#' scripts/data_manifest.txt)" = 9
 
   windows-msvc-cpu:
     runs-on: windows-latest

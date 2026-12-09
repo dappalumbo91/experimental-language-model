@@ -1,0 +1,13 @@
+# sha256  size_bytes  path  url      (pinned 2026-12-09; used by get_data.sh / get_data.ps1)
+# TinyStories: Eldan & Li, arXiv:2305.07759.  PG-19 test-split books (public-domain Project Gutenberg texts): Rae et al., arXiv:1911.05507,
+# files from the DeepMind Gutenberg bucket named in the PG-19 dataset card (https://huggingface.co/datasets/deepmind/pg19).
+# Books 22424, 2544, 24553 are held out for the long-context eval; the other five are a training source.
+94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4  19447282  data/TinyStories-valid.txt  https://huggingface.co/datasets/roneneldan/TinyStories/resolve/main/TinyStories-valid.txt
+f8dd4334fd8d422cd2f9153ffbff9b097611569592d7ca09fc6fe7881336d331  253872  data/pg19/10146.txt  https://storage.googleapis.com/deepmind-gutenberg/test/10146.txt
+fedcb2723c2ad091f76d45eb98efd810977e7b906f6fd8cbd815734d1e90c456  324979  data/pg19/10321.txt  https://storage.googleapis.com/deepmind-gutenberg/test/10321.txt
+af4b57d358448588adbc6da962cad655bf586ae746dba21f62e956d36d97c88e  314879  data/pg19/10356.txt  https://storage.googleapis.com/deepmind-gutenberg/test/10356.txt
+fcc71b161311d4854a078f8cdda6e4381542536167145f6dfdda84bcad256d5f  348606  data/pg19/10762.txt  https://storage.googleapis.com/deepmind-gutenberg/test/10762.txt
+90eae481a404688312d407918b07e649643ce6c934a16ad31040614221673ca1  222300  data/pg19/15562.txt  https://storage.googleapis.com/deepmind-gutenberg/test/15562.txt
+a3475140ed4763614c11c4f2e486e468ae5620bf539877bf769e16710d808a0d  444287  data/pg19/22424.txt  https://storage.googleapis.com/deepmind-gutenberg/test/22424.txt
+0c79ceaf5bcc208b8c924037613c2c7fb1606de21ec8d99d5c446a516c4af787  352384  data/pg19/2544.txt  https://storage.googleapis.com/deepmind-gutenberg/test/2544.txt
+b188fef90522bd12a523906162d9c3df9987e662025183e3a14e731d866a831a  130627  data/pg19/24553.txt  https://storage.googleapis.com/deepmind-gutenberg/test/24553.txt
