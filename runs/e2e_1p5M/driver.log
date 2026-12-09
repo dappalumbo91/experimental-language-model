@@ -1,0 +1,8 @@
+== core start 2026-12-09 12:07:27 EST load: 6.65 4.86 2.83
+== core end 2026-12-09 12:12:56 EST exit 0
+== core_learner start 2026-12-09 12:12:56 EST load: 9.30 7.80 4.76
+== core_learner end 2026-12-09 12:18:50 EST exit 0
+== transformer start 2026-12-09 12:18:50 EST load: 9.44 8.99 6.26
+== transformer end 2026-12-09 12:23:05 EST exit 0
+== gru start 2026-12-09 12:23:05 EST load: 9.22 9.06 6.96
+== gru end 2026-12-09 12:28:04 EST exit 0

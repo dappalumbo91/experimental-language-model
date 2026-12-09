@@ -1,0 +1,292 @@
+// elmd_train -- tiny end-to-end CPU training on TinyStories-valid.txt for one model:
+//   core          : the Track 1 core through the plug in PlugMode::Off (learner watches, outputs unused)
+//   core_learner  : the core + Track 2 learner in PlugMode::ClosedLoop (knobs + spaced/interleaved practice)
+//   transformer   : same-size dense transformer baseline
+//   gru           : same-size plain gated-recurrence (minGRU-style) baseline
+// Every model gets the same data, byte tokenizer, budget of processed tokens (practice replay counts),
+// optimizer, LR schedule and the same measurements. Writes JSON lines to <out>/<model>.jsonl.
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include "elmd/baselines.hpp"
+#include "elmd/core_model.hpp"
+#include "elmd/core_plug.hpp"
+#include "elmd/data.hpp"
+#include "elmd/learner.hpp"
+
+using namespace elmd;
+using clk = std::chrono::steady_clock;
+static double secs(clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); }
+
+struct Args {
+  std::string model = "core", data = "data/TinyStories-valid.txt", out = "runs";
+  long long budget = 1500000;
+  int B = 16, T = 64, evals = 10, val_stories = 200, final_val_stories = 1000, control = 64, gru_F = 576;
+  int practice_every = 8, practice_max = 16, consolidate_every = 200, warmup = 100;
+  double lr = 2e-3, lr_floor = 0.1;
+  unsigned long long seed = 1;
+  int threads = 0;
+};
+
+// bits per byte over contiguous eval streams, state carried across chunks
+static double eval_streams(LMModel& m, const std::vector<std::vector<int>>& streams, int T, double* tok_per_s) {
+  const int B = int(streams.size());
+  const std::size_t L = streams[0].size();
+  auto st = m.new_state(B);
+  std::vector<int> tok(std::size_t(B) * T), tgt(std::size_t(B) * T);
+  double loss = 0;
+  long long n = 0;
+  const auto t0 = clk::now();
+  for (std::size_t p = 0; p + 1 < L; p += std::size_t(T)) {
+    for (int b = 0; b < B; ++b)
+      for (int t = 0; t < T; ++t) {
+        const std::size_t i = p + std::size_t(t);
+        tok[std::size_t(b) * T + t] = i < L ? streams[b][i] : 0;
+        tgt[std::size_t(b) * T + t] = i + 1 < L ? streams[b][i + 1] : -1;
+        if (i + 1 < L) ++n;
+      }
+    loss += m.run(tok.data(), tgt.data(), B, T, *st, false, nullptr);
+  }
+  if (tok_per_s) *tok_per_s = double(B) * double(L) / secs(t0);
+  return loss / double(n) / std::log(2.0);
+}
+
+// retention probe: first `len` bytes of each story, fresh state per story (all stories in one batch)
+static double eval_openings(LMModel& m, const std::vector<std::string>& stories, int T, int len) {
+  const int B = int(stories.size());
+  auto st = m.new_state(B);
+  std::vector<int> tok(std::size_t(B) * T), tgt(std::size_t(B) * T);
+  double loss = 0;
+  long long n = 0;
+  for (int p = 0; p < len; p += T) {
+    for (int b = 0; b < B; ++b)
+      for (int t = 0; t < T; ++t) {
+        const std::string& s = stories[b];
+        const int i = p + t;
+        tok[std::size_t(b) * T + t] = i < int(s.size()) ? (unsigned char)s[i] : 0;
+        int y = -1;
+        if (i + 1 < int(s.size()) && i + 1 < len) y = (unsigned char)s[i + 1];
+        tgt[std::size_t(b) * T + t] = y;
+        if (y >= 0) ++n;
+      }
+    loss += m.run(tok.data(), tgt.data(), B, T, *st, false, nullptr);
+  }
+  return loss / double(n) / std::log(2.0);
+}
+
+int main(int argc, char** argv) {
+  Args a;
+  for (int i = 1; i + 1 < argc; i += 2) {
+    const std::string k = argv[i], v = argv[i + 1];
+    if (k == "--model") a.model = v;
+    else if (k == "--data") a.data = v;
+    else if (k == "--out") a.out = v;
+    else if (k == "--budget") a.budget = std::stoll(v);
+    else if (k == "--B") a.B = std::stoi(v);
+    else if (k == "--T") a.T = std::stoi(v);
+    else if (k == "--evals") a.evals = std::stoi(v);
+    else if (k == "--val_stories") a.val_stories = std::stoi(v);
+    else if (k == "--final_val_stories") a.final_val_stories = std::stoi(v);
+    else if (k == "--lr") a.lr = std::stod(v);
+    else if (k == "--seed") a.seed = std::stoull(v);
+    else if (k == "--threads") a.threads = std::stoi(v);
+    else if (k == "--gru_F") a.gru_F = std::stoi(v);
+    else if (k == "--practice_every") a.practice_every = std::stoi(v);
+    else { std::fprintf(stderr, "unknown arg %s\n", k.c_str()); return 2; }
+  }
+#ifdef _OPENMP
+  if (a.threads > 0) omp_set_num_threads(a.threads);
+#endif
+  Corpus c = load_tinystories(a.data, 1234, a.final_val_stories, a.control);
+  std::vector<std::string> val_small(c.val.begin(), c.val.begin() + a.val_stories);
+  const auto val_streams = make_eval_streams(val_small, 16);
+  const auto val_final = make_eval_streams(c.val, 16);
+  std::vector<std::string> probe(c.train.begin(), c.train.begin() + 2 * a.B);  // first 2 stories of each stream
+  const int probe_len = 256;
+
+  const bool is_core = a.model == "core" || a.model == "core_learner";
+  const PlugMode mode = a.model == "core_learner" ? PlugMode::ClosedLoop : PlugMode::Off;
+  std::unique_ptr<LMModel> model;
+  CoreModel* core = nullptr;
+  if (is_core) {
+    auto cm = std::make_unique<CoreModel>(CoreHyper{}, a.seed);
+    core = cm.get();
+    model = std::move(cm);
+  } else if (a.model == "transformer") {
+    model = std::make_unique<TransformerModel>(TransformerHyper{}, a.seed);
+  } else if (a.model == "gru") {
+    GruHyper gh;
+    gh.F = a.gru_F;
+    model = std::make_unique<GruModel>(gh, a.seed);
+  } else {
+    std::fprintf(stderr, "unknown model\n");
+    return 2;
+  }
+  std::string path = a.out + "/" + a.model + ".jsonl";
+  std::ofstream js(path);
+  const long long nparams = model->params().count();
+  std::fprintf(stderr, "[%s] params=%lld train_stories=%zu val_stories=%zu\n", a.model.c_str(), nparams, c.train.size(),
+               c.val.size());
+
+  std::unique_ptr<CorePlug> plug;
+  std::unique_ptr<Learner> learner;
+  nn::AdamW opt;
+  if (is_core) {
+    plug = std::make_unique<CorePlug>(*core, CorePlugParams{});
+    CoreConfig cc{a.seed, std::uint32_t(core->hyper().L), std::uint32_t(a.T), std::uint32_t(mode), std::uint32_t(a.B)};
+    plug->configure(cc);
+    plug->set_mode(mode);
+    LearnerParams lp;
+    lp.streams = a.B;
+    learner = std::make_unique<Learner>(lp);
+    LearnerConfig lc{a.seed, std::uint32_t(core->hyper().L), std::uint32_t(mode), 512, 64, 512, 0};
+    learner->configure(lc);
+    learner->set_mode(mode);
+  }
+  auto train_state = model->new_state(a.B);
+  StoryStreams streams(c.train, a.B);
+  std::vector<int> tok, tgt;
+  std::vector<std::int32_t> tok32, tgt32;
+  std::vector<float> per(std::size_t(a.B) * a.T);
+  const long long chunk_tok = (long long)a.B * a.T;
+  const long long est_chunks = a.budget / chunk_tok;
+  auto lr_at = [&](long long used, long long chunk) {
+    if (chunk < a.warmup) return a.lr * double(chunk + 1) / a.warmup;
+    const double p = std::min(1.0, double(used) / double(a.budget));
+    return a.lr * (a.lr_floor + (1 - a.lr_floor) * 0.5 * (1 + std::cos(3.14159265358979 * p)));
+  };
+
+  long long used = 0, chunk = 0, train_tokens = 0, practice_tokens = 0, practice_batches = 0;
+  double train_s = 0, ema = -1, ema_bpc = 0;
+  int next_eval = 0;
+  auto do_eval = [&](bool final_eval) {
+    CoreRuntimeKnobs saved;
+    if (core) { saved = core->knobs; core->knobs = CoreRuntimeKnobs(); }  // evaluation uses neutral knobs
+    double tps = 0;
+    const double vb = eval_streams(*model, final_eval ? val_final : val_streams, a.T, &tps);
+    const double pb = eval_openings(*model, probe, a.T, probe_len);
+    const double cb = eval_openings(*model, c.control, a.T, probe_len);
+    if (core) core->knobs = saved;
+    std::ostringstream o;
+    o.precision(6);
+    o << "{\"type\":\"" << (final_eval ? "final" : "eval") << "\",\"model\":\"" << a.model << "\",\"chunk\":" << chunk
+      << ",\"tokens_processed\":" << used << ",\"train_tokens\":" << train_tokens
+      << ",\"practice_tokens\":" << practice_tokens << ",\"train_wall_s\":" << train_s
+      << ",\"train_bpc_ema\":" << (ema < 0 ? 0 : ema_bpc) << ",\"val_bpc\":" << vb << ",\"probe_bpc\":" << pb
+      << ",\"control_bpc\":" << cb << ",\"eval_tok_per_s\":" << tps;
+    if (core) o << ",\"anchor_writes_per_1k_tok\":" << (train_tokens ? 1000.0 * plug->anchor_writes_total() / train_tokens : 0.0);
+    o << "}";
+    js << o.str() << "\n";
+    js.flush();
+    std::fprintf(stderr, "%s\n", o.str().c_str());
+  };
+  do_eval(false);
+  ++next_eval;
+  std::ostringstream gate_log;
+  while (used < a.budget) {
+    streams.next(a.T, tok, tgt);
+    const double lr = lr_at(used, chunk);
+    const auto t0 = clk::now();
+    double nll = 0;
+    if (is_core) {
+      tok32.assign(tok.begin(), tok.end());
+      tgt32.assign(tgt.begin(), tgt.end());
+      plug->set_lr(lr);
+      TokenChunk ch{};
+      ch.stamp = ClockStamp{std::uint64_t(train_tokens), std::uint32_t(chunk), 0, std::uint32_t(Phase::Online), 0};
+      ch.tokens = tok32.data();
+      ch.targets = tgt32.data();
+      ch.n_tokens = std::uint32_t(chunk_tok);
+      ReportFrame rep{};
+      KnobFrame used_k{};
+      const Status s = drive_chunk(*plug, *learner, mode, ch, candidate_ranges(), RangePolicy::Clamp,
+                                   std::uint32_t(core->hyper().L), std::uint32_t(chunk + 1), &rep, &used_k);
+      if (s != Status::Ok) { std::fprintf(stderr, "drive_chunk status %d\n", int(s)); return 1; }
+      nll = rep.nll_mean;
+      EpisodeRecordView ev{};
+      while (plug->end_episode(&ev) == Status::Ok) learner->observe_episode(ev);
+      if (mode == PlugMode::ClosedLoop && chunk > 0 && chunk % a.practice_every == 0) {
+        std::vector<ScheduleItem> items(a.practice_max);
+        PracticeBatchHeader hdr{};
+        learner->next_practice_batch(ch.stamp, std::uint32_t(a.practice_max), items.data(), &hdr);
+        if (hdr.n_items > 0) {
+          PracticeBatchView bv{&hdr, items.data()};
+          std::vector<PracticeResult> res(hdr.n_items);
+          std::uint32_t nr = 0;
+          plug->train_on(bv, *learner, res.data(), hdr.n_items, &nr);
+          learner->observe_practice_results(res.data(), nr);
+          practice_tokens += (long long)nr * a.T;
+          used += (long long)nr * a.T;
+          ++practice_batches;
+        }
+      }
+      if (mode == PlugMode::ClosedLoop && chunk > 0 && chunk % a.consolidate_every == 0) learner->consolidate(ch.stamp);
+    } else {
+      model->params().zero_grad();
+      const double L = model->run(tok.data(), tgt.data(), a.B, a.T, *train_state, true, per.data());
+      nll = L / double(chunk_tok);
+      const double gn = model->params().grad_norm();
+      if (std::isfinite(gn)) {
+        if (gn > 1.0) model->params().scale_grad(1.0 / gn);
+        opt.step(model->params(), lr);
+      }
+    }
+    train_s += secs(t0);
+    used += chunk_tok;
+    train_tokens += chunk_tok;
+    ++chunk;
+    const double bpc = nll / std::log(2.0);
+    ema = ema < 0 ? bpc : 0.98 * ema + 0.02 * bpc;
+    ema_bpc = ema;
+    if (chunk % 100 == 0)
+      std::fprintf(stderr, "[%s] chunk %lld used %lld train_bpc_ema %.4f lr %.2e %.1fs\n", a.model.c_str(), chunk, used,
+                   ema, lr, train_s);
+    if (used >= next_eval * a.budget / a.evals && used < a.budget) {
+      do_eval(false);
+      ++next_eval;
+    }
+  }
+  do_eval(true);
+  (void)est_chunks;
+  // summary
+  std::ostringstream o;
+  o.precision(6);
+  const double fwd = model->flops_per_token_fwd();
+  auto st1 = model->new_state(1);
+  o << "{\"type\":\"summary\",\"model\":\"" << a.model << "\",\"params\":" << nparams << ",\"B\":" << a.B
+    << ",\"T\":" << a.T << ",\"budget\":" << a.budget << ",\"tokens_processed\":" << used
+    << ",\"train_tokens\":" << train_tokens << ",\"practice_tokens\":" << practice_tokens
+    << ",\"practice_batches\":" << practice_batches << ",\"train_wall_s\":" << train_s
+    << ",\"train_tok_per_s\":" << double(used) / train_s << ",\"fwd_flops_per_token\":" << fwd
+    << ",\"train_flops_est\":" << 3.0 * fwd * double(used) << ",\"state_bytes_ctx64\":" << model->state_bytes_at(64)
+    << ",\"state_bytes_ctx1k\":" << model->state_bytes_at(1024) << ",\"state_bytes_ctx64k\":" << model->state_bytes_at(65536)
+    << ",\"state_object_bytes_B1\":" << st1->bytes() << ",\"state_writes_per_token\":" << model->state_writes_per_token();
+  if (a.model == "transformer")
+    o << ",\"full_attention_kv_bytes_ctx64k\":" << static_cast<TransformerModel&>(*model).full_attention_kv_bytes_at(65536);
+  if (is_core) {
+    const LearnerStats& s = learner->stats();
+    o << ",\"anchor_writes_total\":" << plug->anchor_writes_total() << ",\"learner\":{\"chunks\":" << s.chunks
+      << ",\"gate_valid\":" << s.gate_valid << ",\"error_passed\":" << s.error_passed << ",\"gate_passed\":" << s.gate_passed
+      << ",\"hyp_spawned\":" << s.spawned << ",\"n_hyp\":" << s.n_hyp << ",\"episodes_seen\":" << s.episodes_seen
+      << ",\"practice_items\":" << s.practice_items << ",\"grades_fail_hard_good_easy\":[" << s.grades[1] << ","
+      << s.grades[2] << "," << s.grades[3] << "," << s.grades[4] << "],\"grade0\":" << s.grades[0]
+      << ",\"schemas\":" << s.schemas << ",\"schema_edges_before_probe\":" << s.schema_edges_before_probe
+      << ",\"schema_edges_after_probe\":" << s.schema_edges_after_probe << ",\"mean_belief_shift\":"
+      << (s.chunks ? s.belief_shift_sum / s.chunks : 0.0) << "}";
+  }
+  o << "}";
+  js << o.str() << "\n";
+  std::fprintf(stderr, "%s\n", o.str().c_str());
+  return 0;
+}

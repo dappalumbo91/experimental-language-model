@@ -1,0 +1,27 @@
+[transformer] params=658432 train_stories=20926 val_stories=1000
+{"type":"eval","model":"transformer","chunk":0,"tokens_processed":0,"train_tokens":0,"practice_tokens":0,"train_wall_s":0,"train_bpc_ema":0,"val_bpc":8.59684,"probe_bpc":8.57876,"control_bpc":8.5847,"eval_tok_per_s":36310.2}
+[transformer] chunk 100 used 102400 train_bpc_ema 4.2748 lr 2.00e-03 13.2s
+{"type":"eval","model":"transformer","chunk":147,"tokens_processed":150528,"train_tokens":150528,"practice_tokens":0,"train_wall_s":18.0529,"train_bpc_ema":3.50005,"val_bpc":2.96197,"probe_bpc":2.90885,"control_bpc":2.92205,"eval_tok_per_s":45657.8}
+[transformer] chunk 200 used 204800 train_bpc_ema 3.0483 lr 1.92e-03 24.7s
+{"type":"eval","model":"transformer","chunk":293,"tokens_processed":300032,"train_tokens":300032,"practice_tokens":0,"train_wall_s":35.3677,"train_bpc_ema":2.70414,"val_bpc":2.60065,"probe_bpc":2.52157,"control_bpc":2.53277,"eval_tok_per_s":31233.5}
+[transformer] chunk 300 used 307200 train_bpc_ema 2.6883 lr 1.82e-03 36.3s
+[transformer] chunk 400 used 409600 train_bpc_ema 2.4090 lr 1.69e-03 49.7s
+{"type":"eval","model":"transformer","chunk":440,"tokens_processed":450560,"train_tokens":450560,"practice_tokens":0,"train_wall_s":55.295,"train_bpc_ema":2.35276,"val_bpc":2.3531,"probe_bpc":2.25704,"control_bpc":2.26011,"eval_tok_per_s":40426.6}
+[transformer] chunk 500 used 512000 train_bpc_ema 2.2776 lr 1.53e-03 64.0s
+{"type":"eval","model":"transformer","chunk":586,"tokens_processed":600064,"train_tokens":600064,"practice_tokens":0,"train_wall_s":75.0458,"train_bpc_ema":2.23376,"val_bpc":2.21225,"probe_bpc":2.12354,"control_bpc":2.13438,"eval_tok_per_s":30700.4}
+[transformer] chunk 600 used 614400 train_bpc_ema 2.2228 lr 1.35e-03 76.6s
+[transformer] chunk 700 used 716800 train_bpc_ema 2.1190 lr 1.16e-03 88.1s
+{"type":"eval","model":"transformer","chunk":733,"tokens_processed":750592,"train_tokens":750592,"practice_tokens":0,"train_wall_s":92.3853,"train_bpc_ema":2.09996,"val_bpc":2.10489,"probe_bpc":2.01136,"control_bpc":2.02652,"eval_tok_per_s":48851.7}
+[transformer] chunk 800 used 819200 train_bpc_ema 2.0600 lr 9.72e-04 102.2s
+{"type":"eval","model":"transformer","chunk":879,"tokens_processed":900096,"train_tokens":900096,"practice_tokens":0,"train_wall_s":114.273,"train_bpc_ema":1.98787,"val_bpc":2.01703,"probe_bpc":1.91296,"control_bpc":1.92068,"eval_tok_per_s":31280.6}
+[transformer] chunk 900 used 921600 train_bpc_ema 1.9618 lr 7.85e-04 116.4s
+[transformer] chunk 1000 used 1024000 train_bpc_ema 1.9279 lr 6.13e-04 125.3s
+{"type":"eval","model":"transformer","chunk":1026,"tokens_processed":1050624,"train_tokens":1050624,"practice_tokens":0,"train_wall_s":128.022,"train_bpc_ema":1.92653,"val_bpc":1.92624,"probe_bpc":1.86471,"control_bpc":1.86686,"eval_tok_per_s":46884.1}
+[transformer] chunk 1100 used 1126400 train_bpc_ema 1.8742 lr 4.63e-04 137.0s
+{"type":"eval","model":"transformer","chunk":1172,"tokens_processed":1200128,"train_tokens":1200128,"practice_tokens":0,"train_wall_s":145.635,"train_bpc_ema":1.83271,"val_bpc":1.86784,"probe_bpc":1.79047,"control_bpc":1.79805,"eval_tok_per_s":39054.6}
+[transformer] chunk 1200 used 1228800 train_bpc_ema 1.8487 lr 3.42e-04 149.1s
+[transformer] chunk 1300 used 1331200 train_bpc_ema 1.8220 lr 2.56e-04 162.0s
+{"type":"eval","model":"transformer","chunk":1319,"tokens_processed":1350656,"train_tokens":1350656,"practice_tokens":0,"train_wall_s":164.124,"train_bpc_ema":1.81334,"val_bpc":1.83628,"probe_bpc":1.76466,"control_bpc":1.76009,"eval_tok_per_s":45972.8}
+[transformer] chunk 1400 used 1433600 train_bpc_ema 1.7898 lr 2.09e-04 174.6s
+{"type":"final","model":"transformer","chunk":1465,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"train_wall_s":182.597,"train_bpc_ema":1.78637,"val_bpc":1.80618,"probe_bpc":1.73911,"control_bpc":1.74169,"eval_tok_per_s":40578.8}
+{"type":"summary","model":"transformer","params":658432,"B":16,"T":64,"budget":1500000,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"practice_batches":0,"train_wall_s":182.597,"train_tok_per_s":8215.69,"fwd_flops_per_token":1.40109e+06,"train_flops_est":6.30557e+12,"state_bytes_ctx64":196608,"state_bytes_ctx1k":196608,"state_bytes_ctx64k":196608,"state_object_bytes_B1":196620,"state_writes_per_token":768,"full_attention_kv_bytes_ctx64k":2.01327e+08}

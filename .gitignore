@@ -1,0 +1,17 @@
+build*/
+out/
+bin/
+.vs/
+.vscode/
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+__pycache__/
+*.pyc
+# the dataset is downloaded with scripts/get_data.*; do not commit it
+/data/*
+!/data/.gitkeep
+# new run output goes here; the committed baseline lives in runs/e2e_1p5M
+runs/local/

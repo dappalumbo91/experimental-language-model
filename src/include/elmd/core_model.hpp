@@ -1,0 +1,102 @@
+// elmd/core_model.hpp -- Track 1 "main brain" (compute_bloat.pdf): dual-timescale oscillatory state, bistable
+// latch, refractory-gated salience, bounded sliding window + salience anchor slots, gated MLP, output head.
+// Hand-written forward/backward; trained with truncated BPTT over chunks (Williams & Peng 1990,
+// doi:10.1162/neco.1990.2.4.490) and a surrogate gradient for the salience "fired" step (SuperSpike,
+// doi:10.1162/neco_a_01086). Every departure from the paper is listed in DEVIATIONS.md.
+#pragma once
+#include <vector>
+
+#include "elmd/interface.hpp"
+#include "elmd/lm.hpp"
+
+namespace elmd {
+
+struct CoreHyper {
+  int V = 256, D = 128, H = 4, Dh = 32, M = 32 /*oscillator modes per head*/, W = 64, A = 16, L = 2, F = 384;
+  // Paper defaults (chat-invented in compute_bloat.pdf, no published source):
+  double dt_latch = 0.08, well_a = 0.8, leak_m = 0.03, salience_thresh = 0.45, refrac_decay = 0.12,
+         refrac_gain = 0.35;
+  // Values the paper names but does not give; STARTING GUESSES:
+  double refrac_max = 1.0, min_mlp_gate = 0.5, wave_scale = 1.0, latch_scale = 1.0;
+  // Training choices (starting guesses): surrogate slope, oscillator init ranges (LRU-style, arXiv:2303.06349)
+  double surrogate_beta = 10.0;
+  bool use_surrogate = true;  // false = exact almost-everywhere gradient (used by the gradient check)
+  double gamma_rmin = 0.9, gamma_rmax = 0.999, phase_max = 3.14159265358979;
+};
+
+struct CoreRuntimeKnobs {  // what the knob bus maps to inside the core (neutral = no effect)
+  double thr_offset[kMaxLayers];
+  double sal_boost[kMaxLayers];
+  double refr_scale[kMaxLayers];
+  double decay_scale[kMaxLayers];
+  bool write_enable = true;
+  CoreRuntimeKnobs() {
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
+      thr_offset[i] = 0;
+      sal_boost[i] = 0;
+      refr_scale[i] = 1;
+      decay_scale[i] = 1;
+    }
+  }
+};
+
+struct CoreLayerState {
+  std::vector<nn::real> zr, zi;            // [B][H*M]
+  std::vector<nn::real> m;                 // [B][D]
+  std::vector<nn::real> r;                 // [B][H]
+  std::vector<nn::real> win_k, win_v;      // [B][H][W][Dh]
+  std::vector<long long> win_pos;          // [B][W] global position of the token in the slot, -1 = empty
+  std::vector<nn::real> anc_k, anc_v;      // [B][H][A][Dh]
+  std::vector<nn::real> anc_sal;           // [B][H][A]
+  std::vector<long long> anc_time;         // [B][H][A]
+  std::vector<unsigned char> anc_valid;    // [B][H][A]
+};
+
+struct CoreState : ModelState {
+  int B = 0;
+  std::vector<CoreLayerState> layers;
+  std::vector<long long> tglob;  // [B] tokens consumed per stream
+  double bytes() const override;
+  std::unique_ptr<ModelState> clone() const override { return std::make_unique<CoreState>(*this); }
+};
+
+struct CoreLayerStats {
+  double latch_sat = 0, flips = 0, refrac_mean = 0, fire_frac = 0, anchor_fill = 0, clamp_frac = 0;
+  long long writes = 0, evictions = 0;
+};
+
+class CoreModel : public LMModel {
+ public:
+  CoreModel(const CoreHyper& h, std::uint64_t seed);
+  ~CoreModel() override;
+  const char* kind() const override { return "elmd_core"; }
+  nn::ParamSet& params() override { return ps_; }
+  std::unique_ptr<ModelState> new_state(int B) const override;
+  double run(const int* tokens, const int* targets, int B, int T, ModelState& st, bool backward,
+             float* per_tok_loss) override;
+  double flops_per_token_fwd() const override;
+  double state_bytes_at(long long context_len) const override;
+  double state_writes_per_token() const override;
+
+  const CoreHyper& hyper() const { return h_; }
+  CoreRuntimeKnobs knobs;                 // set by the plug before each chunk
+  std::vector<CoreLayerStats> last_stats;  // filled by run()
+
+ private:
+  struct LayerP {
+    nn::Param *g1, *Win, *bin, *Wwo, *Wlw, *Wo, *Wlo, *g2, *W1, *b1, *W2, *b2;
+  };
+  struct Cache;
+  void layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<long long>& tg0, int B, int T);
+  void layer_bwd(int l, Cache& c, const CoreLayerState& s0, int B, int T, nn::real* dY, nn::real* dX);
+
+  CoreHyper h_;
+  nn::ParamSet ps_;
+  nn::Param *emb_, *gf_, *Wout_, *bout_;
+  std::vector<LayerP> lp_;
+  int HM_, E_, Nin_, oU_, oG_, oP_, oPsi_, oLd_, oS_, oQ_, oK_, oV_;
+  std::vector<double> slope_;
+  std::vector<std::unique_ptr<Cache>> caches_;
+};
+
+}  // namespace elmd

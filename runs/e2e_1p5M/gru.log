@@ -1,0 +1,27 @@
+[gru] params=659392 train_stories=20926 val_stories=1000
+{"type":"eval","model":"gru","chunk":0,"tokens_processed":0,"train_tokens":0,"practice_tokens":0,"train_wall_s":0,"train_bpc_ema":0,"val_bpc":8.49986,"probe_bpc":8.50828,"control_bpc":8.50335,"eval_tok_per_s":23732.6}
+[gru] chunk 100 used 102400 train_bpc_ema 4.0652 lr 2.00e-03 10.9s
+{"type":"eval","model":"gru","chunk":147,"tokens_processed":150528,"train_tokens":150528,"practice_tokens":0,"train_wall_s":15.7149,"train_bpc_ema":3.18699,"val_bpc":2.56513,"probe_bpc":2.44033,"control_bpc":2.44193,"eval_tok_per_s":74786.8}
+[gru] chunk 200 used 204800 train_bpc_ema 2.6830 lr 1.92e-03 22.6s
+{"type":"eval","model":"gru","chunk":293,"tokens_processed":300032,"train_tokens":300032,"practice_tokens":0,"train_wall_s":31.9718,"train_bpc_ema":2.30101,"val_bpc":2.23652,"probe_bpc":2.089,"control_bpc":2.09298,"eval_tok_per_s":61008.7}
+[gru] chunk 300 used 307200 train_bpc_ema 2.2864 lr 1.82e-03 32.7s
+[gru] chunk 400 used 409600 train_bpc_ema 2.0728 lr 1.69e-03 52.5s
+{"type":"eval","model":"gru","chunk":440,"tokens_processed":450560,"train_tokens":450560,"practice_tokens":0,"train_wall_s":68.5139,"train_bpc_ema":2.0272,"val_bpc":2.07479,"probe_bpc":1.90522,"control_bpc":1.8946,"eval_tok_per_s":17410.6}
+[gru] chunk 500 used 512000 train_bpc_ema 1.9788 lr 1.53e-03 82.5s
+{"type":"eval","model":"gru","chunk":586,"tokens_processed":600064,"train_tokens":600064,"practice_tokens":0,"train_wall_s":93.4343,"train_bpc_ema":1.95729,"val_bpc":1.9788,"probe_bpc":1.81744,"control_bpc":1.8021,"eval_tok_per_s":83759.9}
+[gru] chunk 600 used 614400 train_bpc_ema 1.9512 lr 1.35e-03 94.4s
+[gru] chunk 700 used 716800 train_bpc_ema 1.8729 lr 1.16e-03 102.6s
+{"type":"eval","model":"gru","chunk":733,"tokens_processed":750592,"train_tokens":750592,"practice_tokens":0,"train_wall_s":105.091,"train_bpc_ema":1.85145,"val_bpc":1.88474,"probe_bpc":1.73135,"control_bpc":1.74273,"eval_tok_per_s":89209.7}
+[gru] chunk 800 used 819200 train_bpc_ema 1.8272 lr 9.72e-04 111.3s
+{"type":"eval","model":"gru","chunk":879,"tokens_processed":900096,"train_tokens":900096,"practice_tokens":0,"train_wall_s":122.054,"train_bpc_ema":1.76412,"val_bpc":1.7956,"probe_bpc":1.6072,"control_bpc":1.6191,"eval_tok_per_s":13801.2}
+[gru] chunk 900 used 921600 train_bpc_ema 1.7369 lr 7.85e-04 124.7s
+[gru] chunk 1000 used 1024000 train_bpc_ema 1.7072 lr 6.13e-04 145.5s
+{"type":"eval","model":"gru","chunk":1026,"tokens_processed":1050624,"train_tokens":1050624,"practice_tokens":0,"train_wall_s":148.108,"train_bpc_ema":1.71577,"val_bpc":1.73148,"probe_bpc":1.57376,"control_bpc":1.57729,"eval_tok_per_s":57791.2}
+[gru] chunk 1100 used 1126400 train_bpc_ema 1.6664 lr 4.63e-04 156.6s
+{"type":"eval","model":"gru","chunk":1172,"tokens_processed":1200128,"train_tokens":1200128,"practice_tokens":0,"train_wall_s":163.789,"train_bpc_ema":1.63402,"val_bpc":1.67128,"probe_bpc":1.51505,"control_bpc":1.51536,"eval_tok_per_s":19844.2}
+[gru] chunk 1200 used 1228800 train_bpc_ema 1.6444 lr 3.42e-04 168.9s
+[gru] chunk 1300 used 1331200 train_bpc_ema 1.6172 lr 2.56e-04 179.3s
+{"type":"eval","model":"gru","chunk":1319,"tokens_processed":1350656,"train_tokens":1350656,"practice_tokens":0,"train_wall_s":180.986,"train_bpc_ema":1.61412,"val_bpc":1.6415,"probe_bpc":1.46388,"control_bpc":1.48139,"eval_tok_per_s":47397.1}
+[gru] chunk 1400 used 1433600 train_bpc_ema 1.6003 lr 2.09e-04 197.0s
+{"type":"final","model":"gru","chunk":1465,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"train_wall_s":201.267,"train_bpc_ema":1.60609,"val_bpc":1.61926,"probe_bpc":1.45959,"control_bpc":1.46126,"eval_tok_per_s":91511.9}
+{"type":"summary","model":"gru","params":659392,"B":16,"T":64,"budget":1500000,"tokens_processed":1500160,"train_tokens":1500160,"practice_tokens":0,"practice_batches":0,"train_wall_s":201.267,"train_tok_per_s":7453.57,"fwd_flops_per_token":1.2567e+06,"train_flops_est":5.65577e+12,"state_bytes_ctx64":1536,"state_bytes_ctx1k":1536,"state_bytes_ctx64k":1536,"state_object_bytes_B1":1536,"state_writes_per_token":384}

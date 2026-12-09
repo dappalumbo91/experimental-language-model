@@ -1,0 +1,45 @@
+# DEVIATIONS.md: where the code differs from the two papers, and why
+
+"Paper" = `sources/compute_bloat.pdf` (Track 1, the core) or `sources/science_of_learning.pdf` (Track 2, the learner).
+Both were written in a chat; most of their numbers have no published source. Any value marked **guess** below is a
+starting point picked by me. It has not been tuned, and it is not something Damian has decided.
+
+## Track 1: the core (`src/models/core_model.cpp`, `src/include/elmd/scan_math.hpp`)
+
+| # | Paper | Code | Why |
+|---|---|---|---|
+| D1 | No training method given (the reference code is forward-only) | Truncated BPTT over 64-token chunks: the state entering a chunk is treated as a constant (Williams & Peng 1990, doi:10.1162/neco.1990.2.4.490). Manual backward pass written in plain C++. AdamW (arXiv:1711.05101), grad-norm clip 1.0 | A sound, published way to train a stateful model. The gradient check (`elmd_gradcheck`) compares the analytic gradients against finite differences |
+| D2 | Oscillator update `z = γ e^{iΔφ} z + u` | `z = γ e^{iΔφ} z + (1−γ) u` | With `+u` the state can grow to about u/(1−γ). With γ near 1 that can be roughly 1000× the input, which risks overflow. Scaling the input by (1−γ) keeps it bounded, the same normalisation idea as the LRU (arXiv:2303.06349) |
+| D3 | γ = σ(p) | γ = σ(p)^(1/τ), where τ = the `decay_timescale_scale` knob (1 = paper) | Gives the learner's time-scale knob something real to act on. At τ = 1 it is identical to the paper |
+| D4 | Initial values not specified | γ bias set so r ∈ [0.9, 0.999] (LRU ring init); phase ∈ [0, π]; the γ and phase columns of the input projection scaled by 0.1 | Without this the oscillators start almost memoryless, or with random phases that drown the signal |
+| D5 | The latch uses a hard clamp to [−1, 1] | Same clamp. Its gradient is exact: zero outside the bounds | The paper's own choice, kept |
+| D6 | Salience and refractory are per channel `[B, D]` | Per head `[B, H]` (one scalar per attention head) | The anchor write decision is made per head (each head stores its own key and value), so a per-channel value would need an extra reduction rule that the paper does not give |
+| D7 | Salience = σ(W_s x + W_s' · 0.5 m) | One shared W_s applied to x and to 0.5·m | Fewer parameters. The paper does not say whether the two projections are separate |
+| D8 | "fired" is a hard step: no gradient | Forward uses the hard step. Backward uses a surrogate derivative, the fast-sigmoid 1/(1+β|x|)² with β = 10 (**guess**). Sources: SuperSpike, Zenke & Ganguli 2018, doi:10.1162/neco_a_01086; Neftci et al. arXiv:1901.09948 | Without it, no gradient reaches the salience projection through the gate. The gradient check runs with the surrogate OFF, so the check is exact |
+| D9 | Anchor promotion: "evict lowest salience" | First empty slot, otherwise the lowest stored salience, with ties going to the oldest. Writes carry no gradient: what was written is a constant | The paper leaves both open. Differentiating through discrete memory writes is a research problem of its own |
+| D10 | Attention over the window plus anchors, no position scheme given | ALiBi bias on the window (arXiv:2108.12409). Anchors get a fixed bias of −slope·W, as if they sat just beyond the window | Byte-level text needs some sense of order. ALiBi adds no parameters |
+| D11 | MLP gated by the refractory state; no minimum given | gate = min_gate + (1 − min_gate) · mean over heads of eff, with min_gate = 0.5 (**guess**) | With no floor, the MLP shuts off whenever nothing fires, which starves learning |
+| D12 | Normalisation not specified | Pre-norm RMSNorm on both blocks (arXiv:1910.07467, arXiv:2002.04745) | A standard, stable choice |
+| D13 | Values the paper names but never gives: refrac_max, wave/latch scales | refrac_max 1.0, wave_scale 1.0, latch_scale 1.0 (**guesses**) | Needed to run |
+| D14 | The paper's other constants (dt_latch 0.08, well_a 0.8, leak_m 0.03, salience_thresh 0.45, refrac_decay 0.12, refrac_gain 0.35) | Used as given | They come from the chat, not from a source |
+| D15 | `third_factor` and `exploration_temp` knobs | Accepted, but they do nothing in this core | The core keeps no eligibility traces, and training never samples |
+| D16 | Learner anchor writes (`submit_anchor_write`) | Return `Unsupported` and are counted in the report | How a learner schema becomes key/value vectors the core can use is still open (D-S7). It needs Damian's decision |
+
+## Track 2: the learner (`src/learner/learner.cpp`)
+
+| # | Paper | Code | Why |
+|---|---|---|---|
+| L1 | Surprise = belief shift | KL(posterior ‖ prior) over byte-bigram "hypotheses", averaged over the streams. It is counted ONLY when the core's error that chunk is above its running baseline (z > 1.0, **guess**) | Damian's decision D-S1 (AND gate). Damian still has to decide the threshold |
+| L2 | Hypotheses are left abstract | Each hypothesis is a byte-bigram count model, plus a global-bigram fallback. The prior is mixed 10% toward uniform (**guess**). The likelihood is tempered with exponent 0.05 (**guess**) | Something concrete and cheap that can be computed on raw bytes. Untempered, 64 bytes of evidence collapse the posterior every chunk |
+| L3 | Spawn rule (novelty 0.35, fit floor 1e-4), max 32 hypotheses | Same rule. At most 16 hypotheses (**guess**); the one with the least mass is replaced. **A new hypothesis takes over the fallback's posterior mass in the stream that spawned it** | Without that last step the fallback kept its mass, so the novelty test fired again on every chunk. Measured: 640 spawns in 40 chunks × 16 streams before the change, 164 in 114 chunks after |
+| L4 | Knob mapping not specified | s = min(gated surprise, 1): lr_gain = 1 + 0.5 s; layer-0 latch threshold −0.1 s; salience boost +0.2 s; applied globally (**guesses**) | Something has to map surprise onto the knobs. Damian has to choose the coefficients |
+| L5 | FSRS-like scheduler | The paper's R(Δt, S), D and S updates, with C = 0.5 and R_target = 0.9. Time is measured in chunks. New items start at S = 64 chunks (**guess**). Grades: fail if the loss rose versus the last practice; otherwise ρ = loss / first loss, Hard if ρ > 0.65, Good if > 0.25, else Easy (paper cut-offs). An item's first test counts as Good | The paper grades human recall. A model has no "recall", so the grade comes from its loss |
+| L6 | Priority I = (1 − R) + λ_err·ē − λ_int·(same-category fraction) | The same, plus λ_comp·competence, where competence = an EMA of the core's practice loss for that category (the learner's model of the core) | Lets the scheduler favour categories the core is currently bad at |
+| L7 | Schema induction (anti-unification) plus do-calculus probes | Schema = the top-2 successor edges per byte that appear in ALL of the last 3 episodes of a category. Do-probe: remove one edge; keep it only if the schema log-likelihood on those episodes drops. Stored as CSRG0001 | A small, checkable stand-in. The probes are interventions on the schema, not on the world |
+| L8 | Multi-hop belief tracking (theory of mind) | `NestedBeliefTracker` (`tom.hpp`): exact nested beliefs up to depth 3. Unit-tested on Sally-Anne. **Not used during training** | TinyStories has no annotated agents or objects to feed it. Wiring it into the plug needs an extraction step that Damian has to decide on |
+| L9 | Practice = replay | `train_on` replays the first 64 bytes of a stored story from a fresh state, as one mini-batch with the usual optimizer step. The loss is measured before the update. Replay tokens count against the token budget | Gives a fair, same-budget comparison |
+
+## Interface (`src/include/elmd/interface.hpp`, now 0.3)
+* `CoreConfig.reserved0` was renamed to `batch_streams`, so a chunk can carry B parallel streams (`n_tokens = B × T`).
+* `ILearner::observe_chunk(const TokenChunk&)` was added with a do-nothing default; `drive_chunk` calls it before `observe_report`. The learner needs the tokens themselves to compute belief shift.
+* Wire sizes did not change. The contract test still compiles and passes.
