@@ -21,6 +21,9 @@ struct CoreModel::Cache {
   std::vector<int> codes, nent;
   std::vector<unsigned char> eanc;  // per attention entry: 1 = anchor written in this chunk
   std::vector<real> wrote;          // [BT][H] 1 if this (token, head) was written as an anchor
+  std::vector<long long> bank_time; // [B][H][A] pre-chunk write time of each bank anchor
+  std::vector<real> bank_z, bank_g; // pre-chunk eligibility copies (gate_signal 1)
+  std::vector<long long> tg0_;      // global position of each stream's first token in this chunk
   real inv_tau = 1, thr = 0, gain = 0;
   // top-level (used only in caches_[L])
   std::vector<real> Nf, invf, logits, dlogits;
@@ -105,6 +108,10 @@ CoreModel::CoreModel(const CoreHyper& h, std::uint64_t seed) : h_(h) {
 
 CoreModel::~CoreModel() = default;
 
+double CoreModel::debug_salience(int l, std::size_t row, int h) const {
+  return double(caches_[std::size_t(l)]->sal[row * std::size_t(h_.H) + std::size_t(h)]);
+}
+
 std::unique_ptr<ModelState> CoreModel::new_state(int B) const {
   auto st = std::make_unique<CoreState>();
   st->B = B;
@@ -124,6 +131,10 @@ std::unique_ptr<ModelState> CoreModel::new_state(int B) const {
     s.anc_sal.assign(std::size_t(B) * H * A, 0);
     s.anc_time.assign(std::size_t(B) * H * A, -1);
     s.anc_valid.assign(std::size_t(B) * H * A, 0);
+    if (h_.gate_learned && h_.gate_signal == 1) {
+      s.anc_z.assign(std::size_t(B) * H * A * D, 0);
+      s.anc_g.assign(std::size_t(B) * H * A, 0);
+    }
     st->layers.push_back(std::move(s));
   }
   return st;
@@ -249,13 +260,23 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
         std::memcpy(&c.bank_v[dst], &s.anc_v[src], sizeof(real) * Dh);
       }
     }
+  const bool credit = h_.gate_learned && h_.gate_signal == 1;
+  c.bank_time = s.anc_time;
+  c.tg0_ = tg0;
+  if (credit) {
+    c.bank_z = s.anc_z;
+    c.bank_g = s.anc_g;
+  }
+  const real bscale = real(debug_bank_scale);
+  const real sbeta = real(h_.surrogate_beta);
   const real scale = real(1.0 / std::sqrt(double(Dh)));
   const real wscale = real(debug_write_scale);
   const int capK = h_.budget_K < 0 ? -1 : h_.budget_K + (knobs.surprise ? h_.surprise_M : 0);
   const double ncos = h_.novelty_cos;
   long long writes = 0, evs = 0, cands = 0, bdrop = 0, nrej = 0, rskip = 0;
-  double fire = 0, rsum = 0;
-#pragma omp parallel for schedule(dynamic) reduction(+ : writes, evs, fire, rsum, cands, bdrop, nrej, rskip)
+  double fire = 0, rsum = 0, oow_mass = 0;
+  long long oow_n = 0;
+#pragma omp parallel for schedule(dynamic) reduction(+ : writes, evs, fire, rsum, cands, bdrop, nrej, rskip, oow_mass, oow_n)
   for (int b = 0; b < B; ++b) {
     std::vector<int> wsrc(W), asrc(std::size_t(H) * A);
     std::vector<real> sc(E);
@@ -379,6 +400,17 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
           s.anc_valid[base + pick] = 1;
           asrc[std::size_t(hh) * A + pick] = t;
           c.wrote[row * H + hh] = real(1);
+          if (credit) {  // write-time eligibility: pre = z . w_s + b_s, d(write)/d(pre) = surrogate * clamp' * sigmoid'
+            const std::size_t ia = base + pick;
+            real* z = &s.anc_z[ia * D];
+            for (int d = 0; d < D; ++d) z[d] = c.N1[row * D + d] + real(0.5) * c.mpost[row * D + d];
+            const real sal = c.sal[row * H + hh];
+            const real rprev = (t == 0) ? c.r0[std::size_t(b) * H + hh] : c.rt[(row - 1) * H + hh];
+            const real x = sal - rprev;
+            const real inside = (x > real(0) && x < real(1)) ? real(1) : real(0);
+            s.anc_g[ia] = h_.use_surrogate ? scan::surrogate(c.eff[row * H + hh] - thr, sbeta) * inside * sal * (real(1) - sal)
+                                           : real(0);
+          }
           ++writes;
         }
       }
@@ -414,7 +446,10 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
           for (int i = 0; i < Dh; ++i) dot += q[i] * k[i];
           const real sv = dot * scale - sl * real(W);
           c.codes[eb + n] = code;
-          isanc[n] = code >= 0 ? 1 : 0;
+          // 1 = written in this chunk (inside the window); 2 = bank anchor outside the window; 3 = bank anchor still
+          // inside the window (a duplicate of a window entry)
+          if (code >= 0) isanc[n] = 1;
+          else isanc[n] = (tg - c.bank_time[(std::size_t(b) * H + hh) * A + a] >= W) ? 2 : 3;
           sc[n] = sv;
           mx = std::max(mx, sv);
           ++n;
@@ -433,7 +468,11 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
           const int code = c.codes[eb + i];
           const real* v = code >= 0 ? &c.P[(std::size_t(b) * T + code) * Nin + oV_ + hh * Dh]
                                     : &c.bank_v[((std::size_t(b) * H + hh) * E + (-code - 1)) * Dh];
-          const real pw = isanc[i] ? pp * wscale : pp;
+          const real pw = isanc[i] == 1 ? pp * wscale : (isanc[i] == 2 ? pp * bscale : pp);
+          if (isanc[i] == 2) {
+            oow_mass += double(pp);
+            ++oow_n;
+          }
           for (int k = 0; k < Dh; ++k) out[k] += pw * v[k];
         }
         c.nent[row * H + hh] = n;
@@ -456,6 +495,10 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
   stt.budget_dropped = bdrop;
   stt.novelty_rejected = nrej;
   stt.replace_skipped = rskip;
+  stt.oow_mass = oow_mass;
+  stt.oow_entries = oow_n;
+  stt.oow_domega_sum = 0;
+  stt.credit_applied = 0;
 
   // 4. residual mix + gated MLP
   std::vector<real> AO(std::size_t(BT) * D), LO(std::size_t(BT) * D);
@@ -510,6 +553,12 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
   const real scale = real(1.0 / std::sqrt(double(Dh)));
   const real wscale = real(debug_write_scale);
   std::vector<real> domega(std::size_t(BT) * H, real(0));  // straight-through gradient of each anchor write
+  const int A = h_.A, W = h_.W;
+  const real bscale = real(debug_bank_scale);
+  const bool credit = h_.gate_learned && h_.gate_signal == 1;
+  const long long horizon = (long long)h_.credit_horizon_chunks * T;
+  std::vector<real> dbank(std::size_t(B) * H * A, real(0));    // delayed credit per bank anchor (within horizon)
+  std::vector<double> oow_ds(std::size_t(B) * H, 0.0);         // diagnostic: all out-of-window uses
 #pragma omp parallel for schedule(dynamic)
   for (int bh = 0; bh < B * H; ++bh) {
     const int b = bh / H, hh = bh % H;
@@ -527,9 +576,16 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
                                   : &c.bank_v[((std::size_t(b) * H + hh) * E + (-code - 1)) * Dh];
         real s = 0;
         for (int k = 0; k < Dh; ++k) s += dO[k] * v[k];
-        if (c.eanc[eb + i]) {  // value enters as omega * wscale * v with omega = 1 (straight-through)
+        if (c.eanc[eb + i] == 1) {  // value enters as omega * wscale * v with omega = 1 (straight-through)
           domega[(std::size_t(b) * T + code) * H + hh] += c.probs[eb + i] * wscale * s;
           s *= wscale;
+        } else if (c.eanc[eb + i] == 2) {  // bank anchor used outside the window: omega * bscale * v
+          const int a = -code - 1 - W;
+          const real dw = c.probs[eb + i] * bscale * s;
+          oow_ds[bh] += double(dw);
+          const std::size_t ia = (std::size_t(b) * H + hh) * A + a;
+          if (c.tg0_[b] + t - c.bank_time[ia] < horizon) dbank[ia] += dw;
+          s *= bscale;
         }
         dp[i] = s;
         sum += c.probs[eb + i] * s;
@@ -545,7 +601,7 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
         if (code >= 0) {
           real* dk = &dP[(std::size_t(b) * T + code) * Nin + oK_ + hh * Dh];
           real* dv = &dP[(std::size_t(b) * T + code) * Nin + oV_ + hh * Dh];
-          const real pw = c.eanc[eb + i] ? pp * wscale : pp;
+          const real pw = c.eanc[eb + i] == 1 ? pp * wscale : pp;
           for (int k = 0; k < Dh; ++k) {
             dk[k] += ds * q[k];
             dv[k] += pw * dO[k];
@@ -567,6 +623,24 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
     double ds = 0;
     for (real v : domega) ds += double(v);
     last_stats[l].domega_sum = ds;
+    double os = 0;
+    for (double v : oow_ds) os += v;
+    last_stats[l].oow_domega_sum = os;
+  }
+  if (credit) {  // delayed credit through the stored write-time eligibility into the salience weights and bias
+    double applied = 0;
+    for (int b = 0; b < B; ++b)
+      for (int hh = 0; hh < H; ++hh)
+        for (int a = 0; a < A; ++a) {
+          const std::size_t ia = (std::size_t(b) * H + hh) * A + a;
+          const real cg = dbank[ia] * c.bank_g[ia];
+          if (cg == real(0)) continue;
+          applied += std::fabs(double(cg));
+          const real* z = &c.bank_z[ia * D];
+          for (int d = 0; d < D; ++d) p.Win->g[std::size_t(d) * Nin + oS_ + hh] += cg * z[d];
+          p.bin->g[oS_ + hh] += cg;
+        }
+    last_stats[l].credit_applied = applied;
   }
 #pragma omp parallel for schedule(static)
   for (int bh = 0; bh < B * H; ++bh) {
@@ -581,7 +655,7 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
       const real drho = (rho > real(0) && rho < rmax) ? dr : real(0);
       const real dfired = c.gain * drho;
       real dwrite = dfired;
-      if (learned) dwrite += c.wrote[ih] * domega[ih] + wcost;  // learned gate: STE write gradient + write cost
+      if (learned) dwrite += (h_.gate_signal == 0 ? c.wrote[ih] * domega[ih] : real(0)) + wcost;  // learned gate: STE write gradient + write cost
       if (sur) deff += dwrite * scan::surrogate(c.eff[ih] - c.thr, beta);
       real drprev = (real(1) - decay) * drho;
       const real x = c.sal[ih] - rprev;

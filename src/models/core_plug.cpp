@@ -159,6 +159,10 @@ Status CorePlug::process_chunk(const TokenChunk& chunk, ReportFrame* r) {
     gate_novelty_rejected_ += s.novelty_rejected;
     gate_replace_skipped_ += s.replace_skipped;
     gate_evictions_ += s.evictions;
+    oow_mass_ += s.oow_mass;
+    oow_entries_ += s.oow_entries;
+    oow_benefit_nats_ += -s.oow_domega_sum * double(nvalid);  // first-order loss reduction, summed over tokens
+    credit_applied_ += s.credit_applied;
   }
   r->step_time_us = std::uint32_t(
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());

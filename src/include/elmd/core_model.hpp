@@ -34,6 +34,13 @@ struct CoreHyper {
                                   // 1 = age-decayed: evict lowest salience * 0.5^(age/halflife), and only if the
                                   //     candidate's salience is higher than that; otherwise skip the write
   double replace_halflife = 1024; // tokens, for replace_policy 1
+  // ---- Gate v2 (2026-12-09): where the learned gate's training signal comes from (only if gate_learned) ----
+  // 0 = v1: straight-through gradient from use INSIDE the chunk the anchor was written in (still inside the window)
+  // 1 = v2: delayed credit. Each anchor keeps a write-time eligibility (the inputs of its salience pre-activation and
+  //     the surrogate slope). Whenever it is attended while OUTSIDE the sliding window, d(loss)/d(omega) of that
+  //     use is sent back through the eligibility to the salience parameters (truncated BPTT along the write path only).
+  int gate_signal = 0;
+  int credit_horizon_chunks = 16;  // credit only uses within this many chunks of the write (starting guess)
 };
 
 struct CoreRuntimeKnobs {  // what the knob bus maps to inside the core (neutral = no effect)
@@ -63,6 +70,9 @@ struct CoreLayerState {
   std::vector<nn::real> anc_sal;           // [B][H][A]
   std::vector<long long> anc_time;         // [B][H][A]
   std::vector<unsigned char> anc_valid;    // [B][H][A]
+  // training-only write eligibility (gate_signal 1); not part of the inference state and not counted in bytes()
+  std::vector<nn::real> anc_z;             // [B][H][A][D]  d(salience pre-activation)/d(salience weights) at write
+  std::vector<nn::real> anc_g;             // [B][H][A]     surrogate slope d(write)/d(pre-activation) at write
 };
 
 struct CoreState : ModelState {
@@ -78,6 +88,11 @@ struct CoreLayerStats {
   long long writes = 0, evictions = 0;
   long long candidates = 0, budget_dropped = 0, novelty_rejected = 0, replace_skipped = 0;
   double domega_sum = 0;  // sum of straight-through write gradients (for the gate gradient check)
+  // later use of anchors once OUTSIDE the window (diagnostic, all gate settings)
+  double oow_mass = 0;          // attention probability mass given to out-of-window anchors (forward)
+  long long oow_entries = 0;    // (query, out-of-window anchor) pairs
+  double oow_domega_sum = 0;    // sum of d(mean loss)/d(omega) over those uses (backward only)
+  double credit_applied = 0;    // sum |delayed credit| sent to the salience weights (gate_signal 1)
 };
 
 class CoreModel : public LMModel {
@@ -94,11 +109,19 @@ class CoreModel : public LMModel {
   double state_writes_per_token() const override;
 
   const CoreHyper& hyper() const { return h_; }
+  // test accessors: column of the salience pre-activation for head h in the fused input projection, and the
+  // salience value computed in the last run() for layer l, row (b*T + t), head h
+  int salience_col(int h) const { return oS_ + h; }
+  int fused_width() const { return Nin_; }
+  double debug_salience(int l, std::size_t row, int h) const;
   CoreRuntimeKnobs knobs;                 // set by the plug before each chunk
   std::vector<CoreLayerStats> last_stats;  // filled by run()
   // Test hook: multiplies the value of every anchor written in the current chunk (forward). 1 = normal.
   // d(loss)/d(this) equals the sum of the straight-through write gradients (checked by elmd_gradcheck).
   double debug_write_scale = 1.0;
+  // Test hook: multiplies the value of every anchor attended while outside the window. d(loss)/d(this) equals
+  // the sum of d(loss)/d(omega) over those uses (the delayed credit before the eligibility is applied).
+  double debug_bank_scale = 1.0;
 
  private:
   struct LayerP {

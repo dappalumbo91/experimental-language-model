@@ -41,6 +41,7 @@ struct Args {
   std::string gate = "old";
   int K = 4, M = 4;
   double write_cost = 0.01, novelty = 0.9;
+  int signal = 0, horizon = 16;  // gate v2: learned-gate training signal (0 = in-chunk STE, 1 = delayed credit)
 };
 
 // bits per byte over contiguous eval streams, state carried across chunks
@@ -112,6 +113,8 @@ int main(int argc, char** argv) {
     else if (k == "--M") a.M = std::stoi(v);
     else if (k == "--write_cost") a.write_cost = std::stod(v);
     else if (k == "--novelty") a.novelty = std::stod(v);
+    else if (k == "--signal") a.signal = std::stoi(v);
+    else if (k == "--horizon") a.horizon = std::stoi(v);
     else { std::fprintf(stderr, "unknown arg %s\n", k.c_str()); return 2; }
   }
 #ifdef _OPENMP
@@ -136,6 +139,8 @@ int main(int argc, char** argv) {
       const bool learned = a.gate == "learned" || a.gate == "hybrid";
       ch.gate_learned = learned;
       ch.write_cost = learned ? a.write_cost : 0.0;
+      ch.gate_signal = learned ? a.signal : 0;
+      ch.credit_horizon_chunks = a.horizon;
       if (a.gate == "budget") ch.budget_K = a.K;
       if (a.gate == "surprise") { ch.budget_K = 0; ch.surprise_M = a.M; }
       if (a.gate == "hybrid") { ch.budget_K = a.K; ch.surprise_M = a.M; }
@@ -166,6 +171,7 @@ int main(int argc, char** argv) {
       char buf[32];
       std::snprintf(buf, sizeof buf, "_cost%g", a.write_cost);
       tag += buf;
+      if (a.signal == 1) tag += "_sig1";
     }
   }
   std::string path = a.out + "/" + tag + ".jsonl";
@@ -314,7 +320,13 @@ int main(int argc, char** argv) {
     const CoreHyper& gh = core->hyper();
     o << ",\"gate_cfg\":{\"learned\":" << (gh.gate_learned ? 1 : 0) << ",\"write_cost\":" << gh.write_cost
       << ",\"budget_K\":" << gh.budget_K << ",\"surprise_M\":" << gh.surprise_M << ",\"novelty_cos\":" << gh.novelty_cos
-      << ",\"replace_policy\":" << gh.replace_policy << "},\"gate_counts\":{\"candidates\":" << plug->gate_candidates_
+      << ",\"replace_policy\":" << gh.replace_policy << ",\"signal\":" << gh.gate_signal << ",\"horizon_chunks\":"
+      << gh.credit_horizon_chunks << "},\"later_use\":{\"oow_attention_mass\":" << plug->oow_mass_
+      << ",\"oow_entries\":" << plug->oow_entries_ << ",\"oow_benefit_nats\":" << plug->oow_benefit_nats_
+      << ",\"credit_applied\":" << plug->credit_applied_ << ",\"mass_per_write\":"
+      << plug->oow_mass_ / std::max(1.0, double(plug->anchor_writes_total())) << ",\"benefit_nats_per_write\":"
+      << plug->oow_benefit_nats_ / std::max(1.0, double(plug->anchor_writes_total()))
+      << "},\"gate_counts\":{\"candidates\":" << plug->gate_candidates_
       << ",\"budget_dropped\":" << plug->gate_budget_dropped_ << ",\"novelty_rejected\":" << plug->gate_novelty_rejected_
       << ",\"replace_skipped\":" << plug->gate_replace_skipped_ << ",\"evictions\":" << plug->gate_evictions_
       << ",\"surprise_chunks\":" << plug->surprise_chunks_ << "},\"anchor_writes_per_token\":"

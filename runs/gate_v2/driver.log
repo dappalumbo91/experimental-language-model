@@ -1,0 +1,10 @@
+start 2026-12-09 13:29:13 EST load: 8.75 6.03 5.90
+done --gate learned --write_cost 0.01 --signal 0 exit 0 wall 971s 13:45:24 EST
+done --gate learned --write_cost 0.01 --signal 1 exit 0 wall 972s 13:45:25 EST
+done --gate hybrid --K 4 --M 4 --write_cost 0.01 --signal 0 exit 0 wall 972s 13:45:25 EST
+done --gate hybrid --K 4 --M 4 --write_cost 0.01 --signal 1 exit 0 wall 975s 13:45:28 EST
+done --gate hybrid --K 2 --M 4 --write_cost 0.01 --signal 0 exit 0 wall 996s 14:02:00 EST
+done --gate hybrid --K 2 --M 4 --write_cost 0.01 --signal 1 exit 0 wall 996s 14:02:01 EST
+done --gate hybrid --K 8 --M 4 --write_cost 0.01 --signal 0 exit 0 wall 997s 14:02:02 EST
+done --gate hybrid --K 8 --M 4 --write_cost 0.01 --signal 1 exit 0 wall 997s 14:02:05 EST
+end 2026-12-09 14:02:05 EST

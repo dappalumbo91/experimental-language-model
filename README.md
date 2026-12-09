@@ -114,6 +114,29 @@ on prediction or retention until several seeds are run. In a small hybrid sweep 
 - Cost 0.05 cut writes to 0.002–0.005 per token, with val bpc of 1.677–1.681.
 - Cost 0.01 gave 0.045–0.069 writes per token, with val bpc of 1.667–1.674.
 
+### Anchor gate v2: a stronger learned signal
+
+In gate v1, the learned part only saw an anchor being used inside its own chunk, where the sliding window already
+holds the same token. Gate v2 (`--signal 1`) stores a small write-time *eligibility* for each anchor. Whenever the
+anchor is used after it has left the window, it sends the exact gradient of that use back to the salience weights.
+That is truncated backprop along the write path only, with eligibility traces (see DEVIATIONS.md D22–D24). A
+finite-difference check covers it. Same setup as above, 8 runs; full tables and diagnostics are in
+[`runs/gate_v2/RESULTS.md`](runs/gate_v2/RESULTS.md):
+
+| gate (cost 0.01) | signal | val bpc | probe / control bpc | writes / token | later attention per write | later benefit per write (nats) |
+|---|---|---|---|---|---|---|
+| learned | v1 / v2 | 1.669 / 1.668 | 1.417/1.444 · 1.419/1.443 | 0.070 / 0.062 | 9.7 / 11.1 | -0.015 / -0.015 |
+| hybrid K=2 | v1 / v2 | 1.670 / 1.669 | 1.430/1.440 · 1.425/1.448 | 0.053 / 0.043 | 12.8 / 15.6 | -0.022 / -0.022 |
+| hybrid K=4 | v1 / v2 | 1.671 / 1.669 | 1.415/1.447 · 1.427/1.447 | 0.066 / 0.054 | 10.4 / 12.5 | -0.016 / -0.016 |
+| hybrid K=8 | v1 / v2 | 1.670 / 1.669 | 1.415/1.451 · 1.420/1.442 | 0.070 / 0.061 | 10.0 / 11.6 | -0.015 / -0.017 |
+
+With one seed:
+- v2 wrote 10–19% fewer anchors and got 15–22% more later attention per anchor, in all four pairs.
+- Prediction and retention did not change, and the first-order loss benefit of out-of-window anchors stayed slightly
+  negative everywhere.
+- So the gate became somewhat more selective, but at this scale the anchors themselves don't yet lower the loss.
+- Rounding-only reruns move writes per token by up to 0.015, the same size as the v1/v2 gap. Several seeds are needed.
+
 ## Quick start
 
 Linux, CPU (this is what has been built and run):
@@ -144,15 +167,16 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
 | `src/cuda/` | CUDA kernels for the core's recurrent scans (untested) |
 | `src/tests/` | contract test, unit tests, gradient check, CUDA-vs-CPU check |
 | `plan/` | build plan, interface research, interface spec |
-| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparison (`gate_v1/`), and the scripts that produced them |
+| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparisons (`gate_v1/`, `gate_v2/`), and the scripts that produced them |
 | `scripts/` | dataset download (`.sh`, `.ps1`) |
 | `BUILD.md`, `DEVIATIONS.md` | build instructions; where the code departs from the design notes |
 
 ## Roadmap
 
 1. **Anchor gate selectivity.** Done as gate v1 (hybrid: learned + fixed budget + surprise override). Still open:
-   choosing the final K, M, write cost and novelty threshold. A stronger learned signal (anchors outlive the
-   window, so the gradient has to cross chunk boundaries) is future work.
+   choosing the final K, M, write cost and novelty threshold (several settings will be carried into the bigger run).
+   Gate v2 added delayed out-of-window credit. Open question: at this scale the anchors don't yet lower the
+   loss, so longer contexts or data where distant information matters may be needed.
 2. **Bigger runs with several seeds**, with comparison rules agreed first (how prediction, retention and compute
    are combined). Possibly on Kaggle.
 3. **CUDA build** on an RTX 5070: compile, compare the kernels against the CPU, then wire them into training
@@ -176,6 +200,12 @@ Methods used or adapted (each checked against its source):
 * Z. Dai et al., "Transformer-XL", arXiv:1901.02860. Segment memory in the transformer baseline.
 * Y. Bengio, N. Léonard, A. Courville, "Estimating or propagating gradients through stochastic neurons for
   conditional computation", arXiv:1308.3432. Straight-through estimator used by the learned anchor gate.
+* N. Frémaux and W. Gerstner, "Neuromodulated spike-timing-dependent plasticity, and theory of three-factor
+  learning rules", *Frontiers in Neural Circuits* 2016, doi:10.3389/fncir.2015.00085. Eligibility traces for the
+  delayed gate credit.
+* R. J. Williams, "Simple statistical gradient-following algorithms for connectionist reinforcement learning",
+  *Machine Learning* 1992, doi:10.1007/BF00992696. Considered for the gate credit (not needed: the credit is an exact
+  gradient).
 * B. Zhang and R. Sennrich, "Root mean square layer normalization", arXiv:1910.07467; R. Xiong et al., "On layer
   normalization in the transformer architecture", arXiv:2002.04745.
 * R. Eldan and Y. Li, "TinyStories", arXiv:2305.07759. The dataset (downloaded from the Hugging Face dataset

@@ -326,6 +326,48 @@ static void test_gate_v1() {
   CHECK(!m.knobs.surprise);
 }
 
+// gate v2: delayed credit reaches the salience weights only through out-of-window uses, within the horizon
+static void test_gate_v2() {
+  auto credit_run = [](int signal, int horizon, double* oow_mass, long long* oow_n) {
+    CoreHyper h;
+    h.salience_thresh = 0.2;
+    h.gate_learned = true;
+    h.write_cost = 0.0;
+    h.gate_signal = signal;
+    h.credit_horizon_chunks = horizon;
+    CoreModel m(h, 4);
+    const int B = 2, T = 64;
+    auto st = m.new_state(B);
+    std::vector<int> tok(B * T), tgt(B * T);
+    double applied = 0;
+    *oow_mass = 0;
+    *oow_n = 0;
+    for (int c = 0; c < 4; ++c) {
+      for (int i = 0; i < B * T; ++i) {
+        tok[i] = 'a' + (i * 5 + c) % 26;
+        tgt[i] = 'a' + (i * 5 + c + 1) % 26;
+      }
+      m.params().zero_grad();
+      m.run(tok.data(), tgt.data(), B, T, *st, true, nullptr);
+      for (int l = 0; l < h.L; ++l) {
+        applied += m.last_stats[l].credit_applied;
+        *oow_mass += m.last_stats[l].oow_mass;
+        *oow_n += m.last_stats[l].oow_entries;
+      }
+    }
+    return applied;
+  };
+  double m1, m0, mz;
+  long long n1, n0, nz;
+  const double a1 = credit_run(1, 16, &m1, &n1), a0 = credit_run(0, 16, &m0, &n0), az = credit_run(1, 0, &mz, &nz);
+  CHECK(n1 > 0);         // anchors are used after they leave the window
+  CHECK(a1 > 0);         // ... and that use sends credit back
+  CHECK(a0 == 0);        // signal 0 (v1) never applies delayed credit
+  CHECK(az == 0);        // horizon 0: no credit
+  std::printf("OBS gate v2 (2 streams, 4 chunks): out-of-window anchor uses=%lld, attention mass=%.2f, |credit| applied=%.3g\n",
+              n1, m1, a1);
+}
+
 int main() {
   test_csr();
   test_sally_anne();
@@ -334,6 +376,7 @@ int main() {
   test_off_equivalence();
   test_core_state_constant();
   test_gate_v1();
+  test_gate_v2();
   std::printf(g_fail ? "%d structural check(s) FAILED\n" : "all structural checks passed (%d failures)\n", g_fail);
   return g_fail ? 1 : 0;
 }

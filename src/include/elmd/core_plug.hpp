@@ -46,7 +46,10 @@ class CorePlug : public ICore {
   double last_lr_gain() const { return lr_gain_; }
   // anchor gate counters (training chunks; practice replays use a scratch state and are not counted)
   long long gate_candidates_ = 0, gate_budget_dropped_ = 0, gate_novelty_rejected_ = 0, gate_replace_skipped_ = 0,
-            gate_evictions_ = 0, surprise_chunks_ = 0;
+            gate_evictions_ = 0, surprise_chunks_ = 0, oow_entries_ = 0;
+  // later use of anchors once outside the window (training chunks): attention mass, and the first-order loss
+  // reduction -d(sum of token losses)/d(omega) (only measured on training chunks, where a backward pass runs)
+  double oow_mass_ = 0, oow_benefit_nats_ = 0, credit_applied_ = 0;
 
  private:
   struct Episode {
