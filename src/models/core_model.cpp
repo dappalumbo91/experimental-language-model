@@ -19,6 +19,8 @@ struct CoreModel::Cache {
   std::vector<real> X, N1, inv1, P, gam, zr, zi, zr0, zi0, wave, WP, LW, mraw, mpost, m0, Sm, sal, eff, fired, rt, r0,
       attn, probs, bank_k, bank_v, gate, hmid, N2, inv2, Hpre, Hact, MO, Y, Ws;
   std::vector<int> codes, nent;
+  std::vector<unsigned char> eanc;  // per attention entry: 1 = anchor written in this chunk
+  std::vector<real> wrote;          // [BT][H] 1 if this (token, head) was written as an anchor
   real inv_tau = 1, thr = 0, gain = 0;
   // top-level (used only in caches_[L])
   std::vector<real> Nf, invf, logits, dlogits;
@@ -155,6 +157,8 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
   rs(c.probs, std::size_t(BT) * H * E);
   if (c.codes.size() != std::size_t(BT) * H * E) c.codes.assign(std::size_t(BT) * H * E, 0);
   if (c.nent.size() != std::size_t(BT) * H) c.nent.assign(std::size_t(BT) * H, 0);
+  c.eanc.assign(std::size_t(BT) * H * E, 0);
+  c.wrote.assign(std::size_t(BT) * H, real(0));
   rs(c.bank_k, std::size_t(B) * H * E * Dh);
   rs(c.bank_v, std::size_t(B) * H * E * Dh);
   rs(c.gate, BT);
@@ -246,19 +250,23 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
       }
     }
   const real scale = real(1.0 / std::sqrt(double(Dh)));
-  long long writes = 0, evs = 0;
+  const real wscale = real(debug_write_scale);
+  const int capK = h_.budget_K < 0 ? -1 : h_.budget_K + (knobs.surprise ? h_.surprise_M : 0);
+  const double ncos = h_.novelty_cos;
+  long long writes = 0, evs = 0, cands = 0, bdrop = 0, nrej = 0, rskip = 0;
   double fire = 0, rsum = 0;
-#pragma omp parallel for schedule(dynamic) reduction(+ : writes, evs, fire, rsum)
+#pragma omp parallel for schedule(dynamic) reduction(+ : writes, evs, fire, rsum, cands, bdrop, nrej, rskip)
   for (int b = 0; b < B; ++b) {
     std::vector<int> wsrc(W), asrc(std::size_t(H) * A);
     std::vector<real> sc(E);
+    std::vector<unsigned char> isanc(E);
     for (int si = 0; si < W; ++si) wsrc[si] = s.win_pos[std::size_t(b) * W + si] >= 0 ? -(1 + si) : kEmpty;
     for (int hh = 0; hh < H; ++hh)
       for (int a = 0; a < A; ++a)
         asrc[std::size_t(hh) * A + a] = s.anc_valid[(std::size_t(b) * H + hh) * A + a] ? -(1 + W + a) : kEmpty;
+    // pass 1: salience, refractory, fired (does not depend on the writes)
     for (int t = 0; t < T; ++t) {
       const std::size_t row = std::size_t(b) * T + t;
-      const long long tg = tg0[b] + t;
       const real* pr = &c.P[row * Nin];
       real effsum = 0;
       for (int hh = 0; hh < H; ++hh) {
@@ -276,6 +284,28 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
         rsum += double(rn);
       }
       c.gate[row] = ming + (real(1) - ming) * effsum / real(H);
+    }
+    // write selection: every fired (token, head) is a candidate; with a budget, keep the top-K by salience per head
+    std::vector<unsigned char> allow(std::size_t(T) * H, 0);
+    for (int hh = 0; hh < H; ++hh) {
+      std::vector<std::pair<real, int>> cand;
+      for (int t = 0; t < T; ++t)
+        if (c.fired[(std::size_t(b) * T + t) * H + hh] > 0) cand.push_back({c.eff[(std::size_t(b) * T + t) * H + hh], t});
+      cands += (long long)cand.size();
+      if (capK >= 0 && int(cand.size()) > capK) {
+        std::stable_sort(cand.begin(), cand.end(), [](const std::pair<real, int>& x, const std::pair<real, int>& y) {
+          return x.first > y.first;  // higher salience first; earlier token wins ties (stable)
+        });
+        bdrop += (long long)cand.size() - capK;
+        cand.resize(std::size_t(capK));
+      }
+      for (auto& pc : cand) allow[std::size_t(pc.second) * H + hh] = 1;
+    }
+    // pass 2: window write, anchor writes, attention
+    for (int t = 0; t < T; ++t) {
+      const std::size_t row = std::size_t(b) * T + t;
+      const long long tg = tg0[b] + t;
+      const real* pr = &c.P[row * Nin];
       // write current token into its circular window slot
       const int slot = int(tg % W);
       for (int hh = 0; hh < H; ++hh) {
@@ -285,11 +315,32 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
       }
       s.win_pos[std::size_t(b) * W + slot] = tg;
       wsrc[slot] = t;
-      // promote fired heads into the anchor bank: first empty slot, else lowest stored salience (oldest on ties)
+      // promote allowed fired heads into the anchor bank
       if (wen) {
         for (int hh = 0; hh < H; ++hh) {
-          if (c.fired[row * H + hh] <= 0) continue;
+          if (!allow[std::size_t(t) * H + hh]) continue;
           const std::size_t base = (std::size_t(b) * H + hh) * A;
+          const real* kn = pr + oK_ + hh * Dh;
+          const real cand_sal = c.eff[row * H + hh] + boost;
+          if (ncos <= 1.0) {  // novelty check against the stored anchors of this head
+            double nk = 0;
+            for (int i = 0; i < Dh; ++i) nk += double(kn[i]) * kn[i];
+            bool dup = false;
+            for (int a = 0; a < A && !dup; ++a) {
+              if (!s.anc_valid[base + a]) continue;
+              const real* ka = &s.anc_k[(base + a) * Dh];
+              double dot = 0, na = 0;
+              for (int i = 0; i < Dh; ++i) {
+                dot += double(kn[i]) * ka[i];
+                na += double(ka[i]) * ka[i];
+              }
+              if (dot / std::sqrt(std::max(nk * na, 1e-30)) > ncos) dup = true;
+            }
+            if (dup) {
+              ++nrej;
+              continue;
+            }
+          }
           int pick = -1;
           for (int a = 0; a < A; ++a)
             if (!s.anc_valid[base + a]) {
@@ -297,20 +348,37 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
               break;
             }
           if (pick < 0) {
-            pick = 0;
-            for (int a = 1; a < A; ++a) {
-              if (s.anc_sal[base + a] < s.anc_sal[base + pick] ||
-                  (s.anc_sal[base + a] == s.anc_sal[base + pick] && s.anc_time[base + a] < s.anc_time[base + pick]))
-                pick = a;
+            if (h_.replace_policy == 1) {  // age-decayed salience; replace only a weaker anchor
+              double best = 1e300;
+              for (int a = 0; a < A; ++a) {
+                const double age = double(tg - s.anc_time[base + a]);
+                const double sc2 = double(s.anc_sal[base + a]) * std::pow(0.5, age / h_.replace_halflife);
+                if (sc2 < best) {
+                  best = sc2;
+                  pick = a;
+                }
+              }
+              if (double(cand_sal) <= best) {
+                ++rskip;
+                continue;
+              }
+            } else {
+              pick = 0;
+              for (int a = 1; a < A; ++a) {
+                if (s.anc_sal[base + a] < s.anc_sal[base + pick] ||
+                    (s.anc_sal[base + a] == s.anc_sal[base + pick] && s.anc_time[base + a] < s.anc_time[base + pick]))
+                  pick = a;
+              }
             }
             ++evs;
           }
-          std::memcpy(&s.anc_k[(base + pick) * Dh], pr + oK_ + hh * Dh, sizeof(real) * Dh);
+          std::memcpy(&s.anc_k[(base + pick) * Dh], kn, sizeof(real) * Dh);
           std::memcpy(&s.anc_v[(base + pick) * Dh], pr + oV_ + hh * Dh, sizeof(real) * Dh);
-          s.anc_sal[base + pick] = c.eff[row * H + hh] + boost;
+          s.anc_sal[base + pick] = cand_sal;
           s.anc_time[base + pick] = tg;
           s.anc_valid[base + pick] = 1;
           asrc[std::size_t(hh) * A + pick] = t;
+          c.wrote[row * H + hh] = real(1);
           ++writes;
         }
       }
@@ -333,6 +401,7 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
           for (int i = 0; i < Dh; ++i) dot += q[i] * k[i];
           const real sv = dot * scale - sl * real(tg - s.win_pos[std::size_t(b) * W + si]);
           c.codes[eb + n] = code;
+          isanc[n] = 0;
           sc[n] = sv;
           mx = std::max(mx, sv);
           ++n;
@@ -345,6 +414,7 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
           for (int i = 0; i < Dh; ++i) dot += q[i] * k[i];
           const real sv = dot * scale - sl * real(W);
           c.codes[eb + n] = code;
+          isanc[n] = code >= 0 ? 1 : 0;
           sc[n] = sv;
           mx = std::max(mx, sv);
           ++n;
@@ -359,10 +429,12 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
         for (int i = 0; i < n; ++i) {
           const real pp = sc[i] / z;
           c.probs[eb + i] = pp;
+          c.eanc[eb + i] = isanc[i];
           const int code = c.codes[eb + i];
           const real* v = code >= 0 ? &c.P[(std::size_t(b) * T + code) * Nin + oV_ + hh * Dh]
                                     : &c.bank_v[((std::size_t(b) * H + hh) * E + (-code - 1)) * Dh];
-          for (int k = 0; k < Dh; ++k) out[k] += pp * v[k];
+          const real pw = isanc[i] ? pp * wscale : pp;
+          for (int k = 0; k < Dh; ++k) out[k] += pw * v[k];
         }
         c.nent[row * H + hh] = n;
       }
@@ -380,6 +452,10 @@ void CoreModel::layer_fwd(int l, Cache& c, CoreLayerState& s, const std::vector<
   stt.anchor_fill = double(valid) / double(s.anc_valid.size());
   stt.writes = writes;
   stt.evictions = evs;
+  stt.candidates = cands;
+  stt.budget_dropped = bdrop;
+  stt.novelty_rejected = nrej;
+  stt.replace_skipped = rskip;
 
   // 4. residual mix + gated MLP
   std::vector<real> AO(std::size_t(BT) * D), LO(std::size_t(BT) * D);
@@ -432,6 +508,8 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
 
   // attention backward, parallel over (b, head): rows of this b, columns of this head -> no races
   const real scale = real(1.0 / std::sqrt(double(Dh)));
+  const real wscale = real(debug_write_scale);
+  std::vector<real> domega(std::size_t(BT) * H, real(0));  // straight-through gradient of each anchor write
 #pragma omp parallel for schedule(dynamic)
   for (int bh = 0; bh < B * H; ++bh) {
     const int b = bh / H, hh = bh % H;
@@ -449,6 +527,10 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
                                   : &c.bank_v[((std::size_t(b) * H + hh) * E + (-code - 1)) * Dh];
         real s = 0;
         for (int k = 0; k < Dh; ++k) s += dO[k] * v[k];
+        if (c.eanc[eb + i]) {  // value enters as omega * wscale * v with omega = 1 (straight-through)
+          domega[(std::size_t(b) * T + code) * H + hh] += c.probs[eb + i] * wscale * s;
+          s *= wscale;
+        }
         dp[i] = s;
         sum += c.probs[eb + i] * s;
       }
@@ -463,9 +545,10 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
         if (code >= 0) {
           real* dk = &dP[(std::size_t(b) * T + code) * Nin + oK_ + hh * Dh];
           real* dv = &dP[(std::size_t(b) * T + code) * Nin + oV_ + hh * Dh];
+          const real pw = c.eanc[eb + i] ? pp * wscale : pp;
           for (int k = 0; k < Dh; ++k) {
             dk[k] += ds * q[k];
-            dv[k] += pp * dO[k];
+            dv[k] += pw * dO[k];
           }
         }
       }
@@ -478,6 +561,13 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
   const real decay = real(h_.refrac_decay), rmax = real(h_.refrac_max), ming = real(h_.min_mlp_gate);
   const real beta = real(h_.surrogate_beta);
   const bool sur = h_.use_surrogate;
+  const bool learned = h_.gate_learned;
+  const real wcost = real(h_.write_cost / double(BT));  // d(cost)/d(write) for cost = write_cost * writes / tokens
+  {
+    double ds = 0;
+    for (real v : domega) ds += double(v);
+    last_stats[l].domega_sum = ds;
+  }
 #pragma omp parallel for schedule(static)
   for (int bh = 0; bh < B * H; ++bh) {
     const int b = bh / H, hh = bh % H;
@@ -490,7 +580,9 @@ void CoreModel::layer_bwd(int l, Cache& c, const CoreLayerState&, int B, int T, 
       const real rho = (real(1) - decay) * rprev + c.gain * c.fired[ih];
       const real drho = (rho > real(0) && rho < rmax) ? dr : real(0);
       const real dfired = c.gain * drho;
-      if (sur) deff += dfired * scan::surrogate(c.eff[ih] - c.thr, beta);
+      real dwrite = dfired;
+      if (learned) dwrite += c.wrote[ih] * domega[ih] + wcost;  // learned gate: STE write gradient + write cost
+      if (sur) deff += dwrite * scan::surrogate(c.eff[ih] - c.thr, beta);
       real drprev = (real(1) - decay) * drho;
       const real x = c.sal[ih] - rprev;
       real dsal = 0;

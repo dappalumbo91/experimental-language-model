@@ -233,6 +233,99 @@ static void test_core_state_constant() {
               writes);
 }
 
+// ---- anchor gate v1 ----
+struct GateRun {
+  long long writes = 0, cands = 0, dropped = 0, novelty = 0, rskip = 0, evict = 0;
+};
+static GateRun gate_run(const CoreHyper& h, bool surprise, int chunks) {
+  CoreModel m(h, 9);
+  m.knobs.surprise = surprise;
+  const int B = 2, T = 64;
+  auto st = m.new_state(B);
+  std::vector<int> tok(B * T), tgt(B * T);
+  GateRun g;
+  for (int c = 0; c < chunks; ++c) {
+    for (int i = 0; i < B * T; ++i) {
+      tok[i] = 'a' + (i * 7 + c * 3) % 26;
+      tgt[i] = 'a' + (i * 7 + c * 3 + 1) % 26;
+    }
+    m.run(tok.data(), tgt.data(), B, T, *st, false, nullptr);
+    for (int l = 0; l < h.L; ++l) {
+      const CoreLayerStats& s = m.last_stats[l];
+      g.writes += s.writes; g.cands += s.candidates; g.dropped += s.budget_dropped; g.novelty += s.novelty_rejected;
+      g.rskip += s.replace_skipped; g.evict += s.evictions;
+    }
+  }
+  return g;
+}
+
+static void test_gate_v1() {
+  CoreHyper base;
+  base.salience_thresh = 0.2;  // fire often so the limits matter
+  const long long slots = 2LL * base.H * base.L;  // B * H * L (per chunk)
+  // default settings = original gate: every candidate is written
+  GateRun g0 = gate_run(base, false, 1);
+  CHECK(g0.writes == g0.cands && g0.dropped == 0 && g0.novelty == 0);
+  // budget: at most K writes per head per chunk
+  CoreHyper hb = base;
+  hb.budget_K = 2;
+  GateRun gb = gate_run(hb, false, 3);
+  CHECK(gb.writes <= 3 * slots * 2);
+  CHECK(gb.writes + gb.dropped == gb.cands);
+  // surprise override: up to K + M per head per chunk, only when the surprise flag is set
+  CoreHyper hs = hb;
+  hs.surprise_M = 3;
+  GateRun gs_off = gate_run(hs, false, 3), gs_on = gate_run(hs, true, 3);
+  CHECK(gs_off.writes <= 3 * slots * 2);
+  CHECK(gs_on.writes <= 3 * slots * 5);
+  CHECK(gs_on.writes >= gs_off.writes);
+  // surprise-only gate (K = 0): no writes unless surprise fired
+  CoreHyper hz = base;
+  hz.budget_K = 0;
+  hz.surprise_M = 3;
+  GateRun gz_off = gate_run(hz, false, 2), gz_on = gate_run(hz, true, 2);
+  CHECK(gz_off.writes == 0);
+  CHECK(gz_on.writes > 0 && gz_on.writes <= 2 * slots * 3);
+  // novelty: threshold -1 treats every key as a duplicate of any stored anchor -> at most one write per head ever
+  CoreHyper hn = base;
+  hn.novelty_cos = -1.0;
+  GateRun gn = gate_run(hn, false, 2);
+  CHECK(gn.writes <= slots);
+  CHECK(gn.novelty > 0);
+  CoreHyper hn2 = base;
+  hn2.novelty_cos = 0.9;
+  GateRun gn2 = gate_run(hn2, false, 2);
+  // replacement policy 1: with 16 slots full, weaker candidates are skipped instead of evicting
+  CoreHyper hr = base;
+  hr.replace_policy = 1;
+  GateRun gr = gate_run(hr, false, 4), gr0 = gate_run(base, false, 4);
+  CHECK(gr.writes + gr.rskip == gr.cands);
+  std::printf("OBS gate v1 (2 streams x 64 tokens, thr 0.2): original writes/cands=%lld/%lld per chunk; budget K=2: %lld "
+              "writes, %lld dropped over 3 chunks; K=2+M=3 surprise off/on: %lld/%lld; surprise-only off/on: %lld/%lld; "
+              "novelty 0.9: %lld writes, %lld rejected (2 chunks); replace policy 0 vs 1 over 4 chunks: evictions %lld vs "
+              "%lld, skipped %lld\n",
+              g0.writes, g0.cands, gb.writes, gb.dropped, gs_off.writes, gs_on.writes, gz_off.writes, gz_on.writes,
+              gn2.writes, gn2.novelty, gr0.evict, gr.evict, gr.rskip);
+  // plug wiring: the surprise flag reaches the core only in ClosedLoop
+  CoreModel m(hs, 1);
+  CorePlug plug(m, CorePlugParams{});
+  CoreConfig cc{1, std::uint32_t(hs.L), 64, std::uint32_t(PlugMode::ClosedLoop), 2};
+  plug.configure(cc);
+  plug.set_mode(PlugMode::ClosedLoop);
+  KnobFrame k = neutral_knobs(ClockStamp{0, 0, 0, 0, 0}, 1);
+  k.mode = std::uint32_t(PlugMode::ClosedLoop);
+  k.surprise_flags = kSurpriseGatePassed;
+  plug.apply_knobs(k);
+  CHECK(m.knobs.surprise);
+  k.surprise_flags = 0;
+  plug.apply_knobs(k);
+  CHECK(!m.knobs.surprise);
+  plug.set_mode(PlugMode::Off);
+  k.surprise_flags = kSurpriseGatePassed;
+  plug.apply_knobs(k);
+  CHECK(!m.knobs.surprise);
+}
+
 int main() {
   test_csr();
   test_sally_anne();
@@ -240,6 +333,7 @@ int main() {
   test_learner();
   test_off_equivalence();
   test_core_state_constant();
+  test_gate_v1();
   std::printf(g_fail ? "%d structural check(s) FAILED\n" : "all structural checks passed (%d failures)\n", g_fail);
   return g_fail ? 1 : 0;
 }

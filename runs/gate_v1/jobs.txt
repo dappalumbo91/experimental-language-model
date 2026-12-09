@@ -1,0 +1,10 @@
+--gate old
+--gate learned --write_cost 0.01
+--gate budget --K 4
+--gate surprise --M 4
+--gate hybrid --K 4 --M 4 --write_cost 0.01
+--gate hybrid --K 2 --M 4 --write_cost 0.01
+--gate hybrid --K 8 --M 4 --write_cost 0.01
+--gate hybrid --K 2 --M 4 --write_cost 0.05
+--gate hybrid --K 4 --M 4 --write_cost 0.05
+--gate hybrid --K 8 --M 4 --write_cost 0.05

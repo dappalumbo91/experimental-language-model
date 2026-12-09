@@ -37,6 +37,10 @@ struct Args {
   double lr = 2e-3, lr_floor = 0.1;
   unsigned long long seed = 1;
   int threads = 0;
+  // anchor gate v1 (starting guesses; see DEVIATIONS.md): old | learned | budget | surprise | hybrid
+  std::string gate = "old";
+  int K = 4, M = 4;
+  double write_cost = 0.01, novelty = 0.9;
 };
 
 // bits per byte over contiguous eval streams, state carried across chunks
@@ -103,6 +107,11 @@ int main(int argc, char** argv) {
     else if (k == "--threads") a.threads = std::stoi(v);
     else if (k == "--gru_F") a.gru_F = std::stoi(v);
     else if (k == "--practice_every") a.practice_every = std::stoi(v);
+    else if (k == "--gate") a.gate = v;
+    else if (k == "--K") a.K = std::stoi(v);
+    else if (k == "--M") a.M = std::stoi(v);
+    else if (k == "--write_cost") a.write_cost = std::stod(v);
+    else if (k == "--novelty") a.novelty = std::stod(v);
     else { std::fprintf(stderr, "unknown arg %s\n", k.c_str()); return 2; }
   }
 #ifdef _OPENMP
@@ -120,7 +129,22 @@ int main(int argc, char** argv) {
   std::unique_ptr<LMModel> model;
   CoreModel* core = nullptr;
   if (is_core) {
-    auto cm = std::make_unique<CoreModel>(CoreHyper{}, a.seed);
+    CoreHyper ch;
+    if (a.gate != "old") {  // the repairs (novelty check, age-decayed replacement) apply to every new gate variant
+      ch.novelty_cos = a.novelty;
+      ch.replace_policy = 1;
+      const bool learned = a.gate == "learned" || a.gate == "hybrid";
+      ch.gate_learned = learned;
+      ch.write_cost = learned ? a.write_cost : 0.0;
+      if (a.gate == "budget") ch.budget_K = a.K;
+      if (a.gate == "surprise") { ch.budget_K = 0; ch.surprise_M = a.M; }
+      if (a.gate == "hybrid") { ch.budget_K = a.K; ch.surprise_M = a.M; }
+      if (a.gate != "learned" && a.gate != "budget" && a.gate != "surprise" && a.gate != "hybrid") {
+        std::fprintf(stderr, "unknown gate %s\n", a.gate.c_str());
+        return 2;
+      }
+    }
+    auto cm = std::make_unique<CoreModel>(ch, a.seed);
     core = cm.get();
     model = std::move(cm);
   } else if (a.model == "transformer") {
@@ -133,7 +157,18 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "unknown model\n");
     return 2;
   }
-  std::string path = a.out + "/" + a.model + ".jsonl";
+  std::string tag = a.model;
+  if (a.model == "core" || a.model == "core_learner") {
+    if (a.gate != "old") tag += "_gate-" + a.gate;
+    if (a.gate == "budget" || a.gate == "hybrid") tag += "_K" + std::to_string(a.K);
+    if (a.gate == "surprise" || a.gate == "hybrid") tag += "_M" + std::to_string(a.M);
+    if (a.gate == "learned" || a.gate == "hybrid") {
+      char buf[32];
+      std::snprintf(buf, sizeof buf, "_cost%g", a.write_cost);
+      tag += buf;
+    }
+  }
+  std::string path = a.out + "/" + tag + ".jsonl";
   std::ofstream js(path);
   const long long nparams = model->params().count();
   std::fprintf(stderr, "[%s] params=%lld train_stories=%zu val_stories=%zu\n", a.model.c_str(), nparams, c.train.size(),
@@ -180,7 +215,7 @@ int main(int argc, char** argv) {
     if (core) core->knobs = saved;
     std::ostringstream o;
     o.precision(6);
-    o << "{\"type\":\"" << (final_eval ? "final" : "eval") << "\",\"model\":\"" << a.model << "\",\"chunk\":" << chunk
+    o << "{\"type\":\"" << (final_eval ? "final" : "eval") << "\",\"model\":\"" << tag << "\",\"chunk\":" << chunk
       << ",\"tokens_processed\":" << used << ",\"train_tokens\":" << train_tokens
       << ",\"practice_tokens\":" << practice_tokens << ",\"train_wall_s\":" << train_s
       << ",\"train_bpc_ema\":" << (ema < 0 ? 0 : ema_bpc) << ",\"val_bpc\":" << vb << ",\"probe_bpc\":" << pb
@@ -264,7 +299,7 @@ int main(int argc, char** argv) {
   o.precision(6);
   const double fwd = model->flops_per_token_fwd();
   auto st1 = model->new_state(1);
-  o << "{\"type\":\"summary\",\"model\":\"" << a.model << "\",\"params\":" << nparams << ",\"B\":" << a.B
+  o << "{\"type\":\"summary\",\"model\":\"" << tag << "\",\"gate\":\"" << a.gate << "\",\"threads\":" << a.threads << ",\"params\":" << nparams << ",\"B\":" << a.B
     << ",\"T\":" << a.T << ",\"budget\":" << a.budget << ",\"tokens_processed\":" << used
     << ",\"train_tokens\":" << train_tokens << ",\"practice_tokens\":" << practice_tokens
     << ",\"practice_batches\":" << practice_batches << ",\"train_wall_s\":" << train_s
@@ -276,6 +311,14 @@ int main(int argc, char** argv) {
     o << ",\"full_attention_kv_bytes_ctx64k\":" << static_cast<TransformerModel&>(*model).full_attention_kv_bytes_at(65536);
   if (is_core) {
     const LearnerStats& s = learner->stats();
+    const CoreHyper& gh = core->hyper();
+    o << ",\"gate_cfg\":{\"learned\":" << (gh.gate_learned ? 1 : 0) << ",\"write_cost\":" << gh.write_cost
+      << ",\"budget_K\":" << gh.budget_K << ",\"surprise_M\":" << gh.surprise_M << ",\"novelty_cos\":" << gh.novelty_cos
+      << ",\"replace_policy\":" << gh.replace_policy << "},\"gate_counts\":{\"candidates\":" << plug->gate_candidates_
+      << ",\"budget_dropped\":" << plug->gate_budget_dropped_ << ",\"novelty_rejected\":" << plug->gate_novelty_rejected_
+      << ",\"replace_skipped\":" << plug->gate_replace_skipped_ << ",\"evictions\":" << plug->gate_evictions_
+      << ",\"surprise_chunks\":" << plug->surprise_chunks_ << "},\"anchor_writes_per_token\":"
+      << double(plug->anchor_writes_total()) / double(train_tokens);
     o << ",\"anchor_writes_total\":" << plug->anchor_writes_total() << ",\"learner\":{\"chunks\":" << s.chunks
       << ",\"gate_valid\":" << s.gate_valid << ",\"error_passed\":" << s.error_passed << ",\"gate_passed\":" << s.gate_passed
       << ",\"hyp_spawned\":" << s.spawned << ",\"n_hyp\":" << s.n_hyp << ",\"episodes_seen\":" << s.episodes_seen

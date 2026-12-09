@@ -83,6 +83,59 @@ int main() {
     bad += r.over;
   }
   {
+    // Anchor gate v1 (hybrid settings). With the surrogate off the learned-gate terms vanish, so this checks that the
+    // new write path (budget, novelty, replacement, in-chunk anchor bookkeeping) leaves the exact gradient intact.
+    CoreHyper h;
+    h.V = 16; h.D = 8; h.H = 2; h.Dh = 4; h.M = 3; h.W = 4; h.A = 2; h.L = 2; h.F = 12;
+    h.use_surrogate = false;
+    h.salience_thresh = 0.3;
+    h.gate_learned = true; h.write_cost = 0.01; h.budget_K = 2; h.surprise_M = 1; h.novelty_cos = 0.9;
+    h.replace_policy = 1;
+    CoreModel m(h, 7);
+    std::printf("[gradcheck] elmd_core, gate v1 hybrid settings (surrogate off)\n");
+    Result r = check(m, 2, 6, h.V, 11, 1e-6, 1e-4);
+    std::printf("[gradcheck] elmd_core gate v1: checked=%d over_1e-4=%d max_rel_err=%.3e\n", r.checked, r.over, r.max_rel);
+    bad += r.over;
+
+    // Straight-through write gradient: every anchor written in the chunk enters attention as omega * v with
+    // omega = 1. Scaling all of them by s and differentiating the loss at s = 1 must equal the sum of the
+    // analytic d(loss)/d(omega) the learned gate uses. (The surrogate step from omega to the salience parameters
+    // is a deliberate approximation and cannot be checked by finite differences.)
+    nn::Rng rng(21);
+    const int B = 2, T = 6;
+    std::vector<int> warm(B * T), tok(B * T), tgt(B * T);
+    for (auto& x : warm) x = int(rng.next() % h.V);
+    for (auto& x : tok) x = int(rng.next() % h.V);
+    for (auto& x : tgt) x = int(rng.next() % h.V);
+    auto ws = m.new_state(B);
+    m.run(warm.data(), warm.data(), B, T, *ws, false, nullptr);
+    const double nv = B * T;
+    m.params().zero_grad();
+    long long nw = 0;
+    {
+      auto st = ws->clone();
+      m.run(tok.data(), tgt.data(), B, T, *st, true, nullptr);
+    }
+    double ana = 0;
+    for (int l = 0; l < h.L; ++l) {
+      ana += m.last_stats[l].domega_sum;
+      nw += m.last_stats[l].writes;
+    }
+    const double eps = 1e-6;
+    auto loss_s = [&](double sc) {
+      m.debug_write_scale = sc;
+      auto st = ws->clone();
+      const double L = m.run(tok.data(), tgt.data(), B, T, *st, false, nullptr) / nv;
+      m.debug_write_scale = 1.0;
+      return L;
+    };
+    const double num = (loss_s(1 + eps) - loss_s(1 - eps)) / (2 * eps);
+    const double rel = std::fabs(num - ana) / std::max(1e-12, std::fabs(num) + std::fabs(ana));
+    std::printf("[gradcheck] straight-through write gradient: anchor writes in chunk=%lld analytic=%.6e numeric=%.6e rel_err=%.3e\n",
+                nw, ana, num, rel);
+    if (rel > 1e-4) bad += 1;
+  }
+  {
     TransformerHyper h;
     h.V = 16; h.D = 8; h.H = 2; h.L = 2; h.F = 12; h.mem = 4;
     TransformerModel m(h, 3);

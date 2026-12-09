@@ -44,6 +44,9 @@ class CorePlug : public ICore {
   long long anchor_writes_total() const { return anchor_writes_total_; }
   long long tokens_seen() const { return tokens_seen_; }
   double last_lr_gain() const { return lr_gain_; }
+  // anchor gate counters (training chunks; practice replays use a scratch state and are not counted)
+  long long gate_candidates_ = 0, gate_budget_dropped_ = 0, gate_novelty_rejected_ = 0, gate_replace_skipped_ = 0,
+            gate_evictions_ = 0, surprise_chunks_ = 0;
 
  private:
   struct Episode {

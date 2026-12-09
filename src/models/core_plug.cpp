@@ -45,6 +45,7 @@ Status CorePlug::apply_knobs(const KnobFrame& k) {
       rk.decay_scale[l] = lk.decay_timescale_scale;
     }
     rk.write_enable = k.write_enable != 0;
+    rk.surprise = (k.surprise_flags & kSurpriseGatePassed) != 0;  // gate v1: allows surprise_M extra anchor writes
     learn_enable_ = k.learn_enable != 0;
     lr_gain_ = k.lr_gain;
     // third_factor and exploration_temp: not used by this core yet (no eligibility traces / no sampling in training)
@@ -136,6 +137,7 @@ Status CorePlug::process_chunk(const TokenChunk& chunk, ReportFrame* r) {
   r->nan_inf_count = nan_inf;
   r->anchor_requests_rejected = rejected_;
   rejected_ = 0;
+  if (m_.knobs.surprise) ++surprise_chunks_;
   r->status_flags = mode_ == PlugMode::Off ? kStatusBaselineMode : 0u;
   if (nan_inf) r->status_flags |= kStatusNonFinite;
   r->peak_state_bytes = std::uint64_t(main_->bytes());
@@ -152,6 +154,11 @@ Status CorePlug::process_chunk(const TokenChunk& chunk, ReportFrame* r) {
     lr.anchor_writes = std::uint32_t(s.writes);
     lr.anchor_evictions = std::uint32_t(s.evictions);
     anchor_writes_total_ += s.writes;
+    gate_candidates_ += s.candidates;
+    gate_budget_dropped_ += s.budget_dropped;
+    gate_novelty_rejected_ += s.novelty_rejected;
+    gate_replace_skipped_ += s.replace_skipped;
+    gate_evictions_ += s.evictions;
   }
   r->step_time_us = std::uint32_t(
       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());

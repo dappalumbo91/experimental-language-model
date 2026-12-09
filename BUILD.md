@@ -15,7 +15,7 @@ ctest --test-dir build --output-on-failure      # contract test, unit tests, gra
 ./build/elmd_train --model gru           --budget 1500000 --out runs/my_run
 ```
 Run from the repo root, or pass `--data path/to/TinyStories-valid.txt`. Other flags: `--B 16 --T 64 --lr 2e-3
---seed 1 --threads 8 --evals 10 --val_stories 200 --final_val_stories 1000 --practice_every 8 --gru_F 576`.
+--seed 1 --threads 8 --evals 10 --val_stories 200 --final_val_stories 1000 --practice_every 8 --gru_F 576`. Anchor gate (core models): `--gate old|learned|budget|surprise|hybrid --K 4 --M 4 --write_cost 0.01 --novelty 0.9` (starting guesses, see DEVIATIONS.md D17–D21).
 `runs/run_all.sh` runs all four models one after another with the settings used for the reported numbers.
 
 Output: `<out>/<model>.jsonl`, one line per evaluation (`type: eval`), a `final` line (1000 held-out stories) and a

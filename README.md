@@ -86,10 +86,33 @@ same measurement on 64 never-seen stories.
   chunk plus a detached memory of the previous 64 tokens (Transformer-XL style), so at most about 128 tokens back. It
   is not a full-attention transformer; a full KV cache at 64K tokens would need 201,326,592 bytes per stream.
 * **Timings are rough.** Throughput was measured on an 8-core CPU box that was shared with other jobs.
-* **The anchor gate is not selective.** About 1.45 anchor writes per token across 8 (layer, head) slots, so the
-  anchor memory turns over quickly. Likely causes are in `plan/` and `runs/e2e_1p5M/RESULTS.md`; it has not been
-  tuned.
+* **The original anchor gate was not selective.** It made about 1.45 anchor writes per token across 8 (layer, head)
+  pairs, so the anchor memory turned over quickly. Gate v1 (below) addresses this.
 * **CUDA is untested.** The kernels exist but have never been compiled or run.
+
+### Anchor write gate v1
+
+The hybrid gate (2026-12-09) has three parts:
+- **Learned:** a straight-through write gradient plus a write cost.
+- **Fixed budget:** at most K writes per head per chunk.
+- **Surprise override:** up to M extra writes when the learner's gated surprise fires.
+
+It also adds a near-duplicate check and replace-only-if-weaker eviction. Each part can be switched on alone (`elmd_train --gate old|learned|budget|surprise|hybrid --K --M --write_cost`). All values are starting guesses.
+
+All runs below are core + learner, 1.5M tokens, seed 1, one CPU thread per run. Full tables, gate counters and caveats: [`runs/gate_v1/RESULTS.md`](runs/gate_v1/RESULTS.md).
+
+| gate | val bpc | probe bpc | control bpc | anchor writes / token | train tok/s (1 thread) |
+|---|---|---|---|---|---|
+| old | 1.673 | 1.419 | 1.443 | 1.459 | 2,198 |
+| learned (cost 0.01) | 1.673 | 1.423 | 1.447 | 0.069 | 2,202 |
+| budget (K=4) | 1.670 | 1.424 | 1.446 | 0.187 | 2,195 |
+| surprise only (M=4) | 1.665 | 1.421 | 1.438 | 0.028 | 2,200 |
+| hybrid (K=4, M=4, cost 0.01) | 1.667 | 1.419 | 1.444 | 0.051 | 2,197 |
+
+With one seed, anchor writes fell by 8–50× while validation bpc stayed within 0.01. The variants can't be told apart
+on prediction or retention until several seeds are run. In a small hybrid sweep (K = 2, 4, 8; cost = 0.01, 0.05):
+- Cost 0.05 cut writes to 0.002–0.005 per token, with val bpc of 1.677–1.681.
+- Cost 0.01 gave 0.045–0.069 writes per token, with val bpc of 1.667–1.674.
 
 ## Quick start
 
@@ -121,14 +144,15 @@ Windows, MSVC (+ CUDA for an NVIDIA GPU): the CPU build is checked by CI on `win
 | `src/cuda/` | CUDA kernels for the core's recurrent scans (untested) |
 | `src/tests/` | contract test, unit tests, gradient check, CUDA-vs-CPU check |
 | `plan/` | build plan, interface research, interface spec |
-| `runs/` | the first end-to-end results (`e2e_1p5M/`) and the script that produced them |
+| `runs/` | end-to-end results (`e2e_1p5M/`), the anchor-gate comparison (`gate_v1/`), and the scripts that produced them |
 | `scripts/` | dataset download (`.sh`, `.ps1`) |
 | `BUILD.md`, `DEVIATIONS.md` | build instructions; where the code departs from the design notes |
 
 ## Roadmap
 
-1. **Anchor gate selectivity.** Make memory writes rarer and more useful, and decide what "selective" should mean
-   (a writes-per-token target).
+1. **Anchor gate selectivity.** Done as gate v1 (hybrid: learned + fixed budget + surprise override). Still open:
+   choosing the final K, M, write cost and novelty threshold. A stronger learned signal (anchors outlive the
+   window, so the gradient has to cross chunk boundaries) is future work.
 2. **Bigger runs with several seeds**, with comparison rules agreed first (how prediction, retention and compute
    are combined). Possibly on Kaggle.
 3. **CUDA build** on an RTX 5070: compile, compare the kernels against the CPU, then wire them into training
@@ -150,6 +174,8 @@ Methods used or adapted (each checked against its source):
 * L. Feng et al., "Were RNNs all we needed?" (minGRU), arXiv:2410.01201. Gated-recurrence baseline.
 * O. Press, N. Smith, M. Lewis, "Train short, test long" (ALiBi), arXiv:2108.12409.
 * Z. Dai et al., "Transformer-XL", arXiv:1901.02860. Segment memory in the transformer baseline.
+* Y. Bengio, N. Léonard, A. Courville, "Estimating or propagating gradients through stochastic neurons for
+  conditional computation", arXiv:1308.3432. Straight-through estimator used by the learned anchor gate.
 * B. Zhang and R. Sennrich, "Root mean square layer normalization", arXiv:1910.07467; R. Xiong et al., "On layer
   normalization in the transformer architecture", arXiv:2002.04745.
 * R. Eldan and Y. Li, "TinyStories", arXiv:2305.07759. The dataset (downloaded from the Hugging Face dataset

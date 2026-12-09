@@ -39,6 +39,21 @@ starting point picked by me. It has not been tuned, and it is not something Dami
 | L8 | Multi-hop belief tracking (theory of mind) | `NestedBeliefTracker` (`tom.hpp`): exact nested beliefs up to depth 3. Unit-tested on Sally-Anne. **Not used during training** | TinyStories has no annotated agents or objects to feed it. Wiring it into the plug needs an extraction step that Damian has to decide on |
 | L9 | Practice = replay | `train_on` replays the first 64 bytes of a stored story from a fresh state, as one mini-batch with the usual optimizer step. The loss is measured before the update. Replay tokens count against the token budget | Gives a fair, same-budget comparison |
 
+## Anchor write gate v1 (2026-12-09, Damian's hybrid choice)
+Damian picked a hybrid gate: training learns what is worth storing, a fixed write budget stops it drifting, and the
+learner's surprise can allow a few extra writes. Every number below is a **starting guess** from the code author,
+stored in `CoreHyper` and set from `elmd_train` flags. None of them is a decision. With the defaults
+(`budget_K = -1`, `surprise_M = 0`, `novelty_cos = 2`, `replace_policy = 0`, `gate_learned = false`) the original
+gate runs unchanged.
+
+| # | What | Code | Why / source |
+|---|---|---|---|
+| D17 | Learned write decision | Each anchor written in a chunk enters attention as ω·v, with ω = 1 in the forward pass. Its gradient dL/dω goes back to the salience pre-activation through the same fast-sigmoid surrogate as D8: a straight-through estimator (Bengio, Léonard & Courville 2013, arXiv:1308.3432). `--gate learned/hybrid` | Gives training a signal about whether a stored anchor was useful. **Limitation:** with T = W = 64, an anchor written inside a chunk is also still in the sliding window, so the signal only measures the value of the extra anchor copy. Its use in later chunks is cut off by truncated BPTT (D1). `elmd_gradcheck` checks dL/dω against finite differences. The surrogate step cannot be checked that way |
+| D18 | Write cost | Gradient of write_cost × (writes / tokens) is added to every (token, head) candidate through the surrogate. It is not added to the reported loss or bpc. Guesses: 0.01 (default), 0.05 (sweep) | Lets training trade memory writes against prediction |
+| D19 | Fixed write budget | At most K writes per head per chunk: the top-K fired candidates by salience, with ties going to the earlier token. Selection happens before the scan; candidates the novelty check rejects still use up their budget slot. Guess K = 4 (sweep 2, 4, 8) | A hard cap that cannot drift, whatever the gradients do. The old gate averaged about 11–12 writes per head per chunk |
+| D20 | Surprise override | If the learner's gated surprise fired (D-S1: belief shift AND error above baseline) on the previous chunk's report, up to M more writes per head are allowed in this chunk. Guess M = 4. The "surprise only" variant uses K = 0, so it writes only in surprising chunks | Damian's "surprise decides the edge cases". There is a one-chunk lag because the learner reacts to the previous report |
+| D21 | Repairs: novelty and replacement | Novelty: skip a write whose key has cosine similarity above 0.9 (guess) with any stored anchor of that head. Replacement (policy 1): when all 16 slots are full, evict the slot with the lowest salience × 0.5^(age / 1024 tokens) (half-life guess), and only if the candidate's salience is higher; otherwise skip the write. These repairs apply to every new variant (learned, budget, surprise, hybrid), not to "old" | The old gate re-stored near-duplicates and always evicted something, so the bank churned |
+
 ## Interface (`src/include/elmd/interface.hpp`, now 0.3)
 * `CoreConfig.reserved0` was renamed to `batch_streams`, so a chunk can carry B parallel streams (`n_tokens = B × T`).
 * `ILearner::observe_chunk(const TokenChunk&)` was added with a do-nothing default; `drive_chunk` calls it before `observe_report`. The learner needs the tokens themselves to compute belief shift.

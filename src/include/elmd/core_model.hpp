@@ -22,6 +22,18 @@ struct CoreHyper {
   double surrogate_beta = 10.0;
   bool use_surrogate = true;  // false = exact almost-everywhere gradient (used by the gradient check)
   double gamma_rmin = 0.9, gamma_rmax = 0.999, phase_max = 3.14159265358979;
+
+  // ---- Anchor write gate (gate v1, 2026-12-09). Defaults reproduce the original gate exactly. ----
+  // All numbers are STARTING GUESSES chosen by the code author, not decisions. See DEVIATIONS.md D17-D21.
+  bool gate_learned = false;      // straight-through write gradient (Bengio et al. 2013, arXiv:1308.3432)
+  double write_cost = 0.0;        // loss cost per anchor write, per token (only used when gate_learned)
+  int budget_K = -1;              // hard cap of anchor writes per head per chunk (top-K by salience); -1 = no cap
+  int surprise_M = 0;             // extra writes per head allowed in a chunk where the learner's gated surprise fired
+  double novelty_cos = 2.0;       // skip a write whose key has cosine similarity > this with a stored anchor; > 1 = off
+  int replace_policy = 0;         // 0 = original: always evict lowest stored salience (oldest on ties)
+                                  // 1 = age-decayed: evict lowest salience * 0.5^(age/halflife), and only if the
+                                  //     candidate's salience is higher than that; otherwise skip the write
+  double replace_halflife = 1024; // tokens, for replace_policy 1
 };
 
 struct CoreRuntimeKnobs {  // what the knob bus maps to inside the core (neutral = no effect)
@@ -30,6 +42,7 @@ struct CoreRuntimeKnobs {  // what the knob bus maps to inside the core (neutral
   double refr_scale[kMaxLayers];
   double decay_scale[kMaxLayers];
   bool write_enable = true;
+  bool surprise = false;  // learner's gated surprise fired for this chunk (enables surprise_M extra writes)
   CoreRuntimeKnobs() {
     for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
       thr_offset[i] = 0;
@@ -63,6 +76,8 @@ struct CoreState : ModelState {
 struct CoreLayerStats {
   double latch_sat = 0, flips = 0, refrac_mean = 0, fire_frac = 0, anchor_fill = 0, clamp_frac = 0;
   long long writes = 0, evictions = 0;
+  long long candidates = 0, budget_dropped = 0, novelty_rejected = 0, replace_skipped = 0;
+  double domega_sum = 0;  // sum of straight-through write gradients (for the gate gradient check)
 };
 
 class CoreModel : public LMModel {
@@ -81,6 +96,9 @@ class CoreModel : public LMModel {
   const CoreHyper& hyper() const { return h_; }
   CoreRuntimeKnobs knobs;                 // set by the plug before each chunk
   std::vector<CoreLayerStats> last_stats;  // filled by run()
+  // Test hook: multiplies the value of every anchor written in the current chunk (forward). 1 = normal.
+  // d(loss)/d(this) equals the sum of the straight-through write gradients (checked by elmd_gradcheck).
+  double debug_write_scale = 1.0;
 
  private:
   struct LayerP {
